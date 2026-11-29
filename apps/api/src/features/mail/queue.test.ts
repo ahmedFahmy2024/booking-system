@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { localMailAdapter, sendMail, setMailAdapter, drainMailQueue } from './index.js'
+import {
+  localMailAdapter,
+  sendMail,
+  sendMailWithOutcome,
+  setMailAdapter,
+  drainMailQueue,
+} from './index.js'
 
 type FakeRow = Record<string, unknown>
 
@@ -201,6 +207,80 @@ describe('durable mail queue', () => {
     expect(send).not.toHaveBeenCalled()
     expect(error).toHaveBeenCalledWith('Mail queue write failed for', 'guest-link', 'Error')
     expect(error.mock.calls.flat().join(' ')).not.toContain('gl_secret')
+  })
+
+  it('returns a per-recipient outcome and never re-sends an accepted replay', async () => {
+    const send = vi.fn(async (_message: unknown) => ({ accepted: true, providerMessageId: 'notice-1' }))
+    setMailAdapter({ send })
+    const notice = {
+      ...message,
+      kind: 'showtime-cancellation' as const,
+      deliveryKey: 'showtime-cancellation/showtime-1/bkg_1',
+    }
+
+    const first = await sendMailWithOutcome(notice)
+    const replay = await sendMailWithOutcome(notice)
+
+    expect(first).toMatchObject({
+      deliveryKey: notice.deliveryKey,
+      enqueue: 'queued',
+      accepted: true,
+      providerMessageId: 'notice-1',
+    })
+    expect(replay).toMatchObject({ enqueue: 'queued', accepted: true })
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(state.rows).toHaveLength(1)
+    expect(state.rows[0].kind).toBe('showtime-cancellation')
+    expect(state.rows[0].deliveredAt).toBeNull()
+  })
+
+  it('delivers a same-key message once when two callers race', async () => {
+    const send = vi.fn(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 20))
+      return { accepted: true, providerMessageId: 'concurrent' }
+    })
+    setMailAdapter({ send })
+    const notice = {
+      ...message,
+      kind: 'showtime-cancellation' as const,
+      deliveryKey: 'showtime-cancellation/showtime-1/bkg_race',
+    }
+
+    const outcomes = await Promise.all([
+      sendMailWithOutcome(notice),
+      sendMailWithOutcome(notice),
+    ])
+
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(state.rows).toHaveLength(1)
+    expect(Number(state.rows[0].attempts)).toBe(1)
+    expect(outcomes.some((outcome) => outcome.accepted)).toBe(true)
+  })
+
+  it('reports a failed queue write without sending or recording a delivery', async () => {
+    state.failInsert = true
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const send = vi.fn(async () => ({ accepted: true }))
+    setMailAdapter({ send })
+
+    const outcome = await sendMailWithOutcome(message)
+
+    expect(outcome).toMatchObject({ enqueue: 'failed', accepted: false })
+    expect(outcome.error?.name).toBe('queue_write_failed')
+    expect(send).not.toHaveBeenCalled()
+    expect(state.rows).toHaveLength(0)
+  })
+
+  it('reports an offline outcome while still delivering locally', async () => {
+    delete process.env.DATABASE_URL
+    const send = vi.fn(async () => ({ accepted: true, providerMessageId: 'local-notice' }))
+    setMailAdapter({ send })
+
+    const outcome = await sendMailWithOutcome(message)
+
+    expect(outcome).toMatchObject({ enqueue: 'offline', accepted: true })
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(state.rows).toHaveLength(0)
   })
 
   it('sanitizes an adapter error before storing it as last_error', async () => {

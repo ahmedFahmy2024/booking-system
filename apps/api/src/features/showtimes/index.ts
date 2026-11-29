@@ -15,6 +15,7 @@ import {
 import { getDb } from '../../db/index.js'
 import { bookingSeats, bookings } from '../../db/schema.js'
 import { recordStaffActivity } from '../activity/index.js'
+import { notifyCancelledGuests } from './cancellation-notice.js'
 import { cairoWallClockToInstant, isShowtimeCancellationClosed, occupancyOf } from './schedule.js'
 
 /**
@@ -347,6 +348,26 @@ async function replayCancellationActivity(c: Context<AuthEnv>, row: ShowtimeCanc
   })
 }
 
+/**
+ * B7.2: notices are best-effort and never change the stored cancellation or its
+ * response. A failure is logged without a recipient or link; a client retry
+ * uses the same stable keys and can repair a missing row.
+ */
+async function sendCancellationNotices(input: {
+  showtimeId: string
+  cancelledAt: Date
+  reason: string
+}): Promise<void> {
+  try {
+    await notifyCancelledGuests(input)
+  } catch (error) {
+    console.error(
+      'Showtime cancellation notices unavailable',
+      error instanceof Error ? error.name : 'unknown',
+    )
+  }
+}
+
 showtimeAdminRoutes.post(
   '/:id/cancel',
   requireAdmin,
@@ -364,6 +385,13 @@ showtimeAdminRoutes.post(
     // a second write or a second actor/reason replacing the first one.
     if (row.status === 'cancelled') {
       await replayCancellationActivity(c, row)
+      if (row.cancelledAt) {
+        await sendCancellationNotices({
+          showtimeId: id,
+          cancelledAt: row.cancelledAt,
+          reason: row.cancellationReason ?? '',
+        })
+      }
       return c.json(showtimeCancelledResponse(row))
     }
 
@@ -406,6 +434,13 @@ showtimeAdminRoutes.post(
       const winner = await readShowtimeCancellation(id)
       if (!winner) return c.json({ error: 'showtime_not_found' }, 404)
       await replayCancellationActivity(c, winner)
+      if (winner.cancelledAt) {
+        await sendCancellationNotices({
+          showtimeId: id,
+          cancelledAt: winner.cancelledAt,
+          reason: winner.cancellationReason ?? '',
+        })
+      }
       return c.json(showtimeCancelledResponse(winner))
     }
 
@@ -418,6 +453,8 @@ showtimeAdminRoutes.post(
       reason,
       occurredAt: now,
     })
+
+    await sendCancellationNotices({ showtimeId: id, cancelledAt: now, reason })
 
     return c.json(
       showtimeCancelledResponse({

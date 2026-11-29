@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { eq, inArray, sql } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import { getDb } from '../../db/index.js'
 import { mailMessages, type MailKind, type QueuedMail } from '../../db/mail-schema.js'
 import {
@@ -222,6 +222,90 @@ export async function sendMail(message: MailMessage): Promise<void> {
     ? messageFromRow(row)
     : { ...message, deliveryKey: message.deliveryKey ?? `${message.kind}/${randomUUID()}` }
   await deliver(toDeliver, row)
+}
+
+/**
+ * B7.2: claim a freshly queued row before delivering it. Two callers with the
+ * same delivery key can both observe a `pending` row; only the one whose
+ * conditional update wins may send, so a concurrent replay cannot duplicate a
+ * delivery or race the attempts counter. A stale `processing` row is left to
+ * the queue drain's 10-minute recovery.
+ */
+async function claimPending(row: QueuedMail): Promise<QueuedMail | null> {
+  if (!process.env.DATABASE_URL) return row
+  const [claimed] = await getDb()
+    .update(mailMessages)
+    .set({ status: 'processing', updatedAt: new Date() })
+    .where(and(eq(mailMessages.id, row.id), eq(mailMessages.status, 'pending')))
+    .returning()
+  return claimed ?? null
+}
+
+/**
+ * B7.2: the same enqueue-then-deliver flow, but with the per-recipient outcome
+ * returned to callers that must record it (a showtime-cancellation notice).
+ * `sendMail` keeps its void contract for existing callers.
+ */
+export interface TrackedMailOutcome extends MailSendResult {
+  deliveryKey: string
+  enqueue: EnqueueResult['status']
+}
+
+export async function sendMailWithOutcome(message: MailMessage): Promise<TrackedMailOutcome> {
+  const deliveryKey = message.deliveryKey ?? `${message.kind}/${randomUUID()}`
+  const enqueued = await enqueueMail({ ...message, deliveryKey })
+  if (enqueued.status === 'failed') {
+    return {
+      deliveryKey,
+      enqueue: 'failed',
+      accepted: false,
+      error: { name: 'queue_write_failed', message: 'mail queue write failed', retryable: true },
+    }
+  }
+  if (enqueued.status === 'offline') {
+    const outcome = await deliver({ ...message, deliveryKey }, null)
+    return { deliveryKey, enqueue: 'offline', ...outcome }
+  }
+
+  const row = enqueued.row
+  // A same-key replay of an accepted or claimed message must not send again.
+  // The durable row is the record of the original outcome.
+  if (row.status === 'accepted' || row.status === 'processing') {
+    return {
+      deliveryKey,
+      enqueue: 'queued',
+      accepted: row.status === 'accepted',
+      ...(row.providerMessageId ? { providerMessageId: row.providerMessageId } : {}),
+      ...(row.status === 'processing'
+        ? {
+            error: {
+              name: 'delivery_in_progress',
+              message: 'delivery already claimed',
+              retryable: true,
+            },
+          }
+        : {}),
+    }
+  }
+  if (row.status === 'pending') {
+    const claimed = await claimPending(row)
+    if (!claimed) {
+      return {
+        deliveryKey,
+        enqueue: 'queued',
+        accepted: false,
+        error: {
+          name: 'delivery_in_progress',
+          message: 'delivery already claimed',
+          retryable: true,
+        },
+      }
+    }
+    const outcome = await deliver(messageFromRow(claimed), claimed)
+    return { deliveryKey, enqueue: 'queued', ...outcome }
+  }
+  const outcome = await deliver(messageFromRow(row), row)
+  return { deliveryKey, enqueue: 'queued', ...outcome }
 }
 
 export interface MailDrainResult {

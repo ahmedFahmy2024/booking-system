@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   update: vi.fn(),
   delete: vi.fn(),
   batch: vi.fn(),
+  notifyCancelledGuests: vi.fn(),
 }))
 
 vi.mock('../../auth.js', () => ({
@@ -30,6 +31,10 @@ vi.mock('../../db/index.js', () => ({
       batch: mocks.batch,
     }
   },
+}))
+
+vi.mock('./cancellation-notice.js', () => ({
+  notifyCancelledGuests: mocks.notifyCancelledGuests,
 }))
 
 import { app } from '../../app.js'
@@ -187,6 +192,12 @@ beforeEach(() => {
   mocks.update.mockImplementation(() => chain([]))
   mocks.delete.mockImplementation(() => chain([]))
   mocks.batch.mockResolvedValue([])
+  mocks.notifyCancelledGuests.mockResolvedValue({
+    recipients: 0,
+    accepted: 0,
+    failed: 0,
+    skipped: 0,
+  })
 })
 
 describe('admin showtime routes — access control', () => {
@@ -631,6 +642,12 @@ describe('admin showtime routes — cancellation', () => {
       targetId: SHOWTIME_ID,
       reason,
     })
+    expect(mocks.notifyCancelledGuests).toHaveBeenCalledTimes(1)
+    expect(mocks.notifyCancelledGuests).toHaveBeenCalledWith({
+      showtimeId: SHOWTIME_ID,
+      cancelledAt: expect.any(Date),
+      reason,
+    })
   })
 
   it('reports the stored outcome byte-identically when the reason changes on retry', async () => {
@@ -646,6 +663,14 @@ describe('admin showtime routes — cancellation', () => {
     expect(body.cancelledByUserId).toBe('admin-9')
     expect(body.cancellationReason).toBe('An earlier reason')
     expect(mocks.batch).not.toHaveBeenCalled()
+    expect(mocks.notifyCancelledGuests).toHaveBeenCalledTimes(2)
+    for (const call of mocks.notifyCancelledGuests.mock.calls) {
+      expect(call[0]).toMatchObject({
+        showtimeId: SHOWTIME_ID,
+        cancelledAt: cancelledRow().cancelledAt,
+        reason: 'An earlier reason',
+      })
+    }
   })
 
   it('refuses a showtime that has already started without writing', async () => {
@@ -656,6 +681,7 @@ describe('admin showtime routes — cancellation', () => {
     expect(res.status).toBe(409)
     expect(await res.json()).toEqual({ error: 'showtime_started' })
     expect(mocks.batch).not.toHaveBeenCalled()
+    expect(mocks.notifyCancelledGuests).not.toHaveBeenCalled()
   })
 
   it('accepts one millisecond before the start and refuses the exact start instant', async () => {
@@ -701,6 +727,7 @@ describe('admin showtime routes — cancellation', () => {
     const retried = await cancel()
     expect(retried.status).toBe(200)
     expect(mocks.batch).toHaveBeenCalledTimes(1)
+    expect(mocks.notifyCancelledGuests).toHaveBeenCalledTimes(1)
   })
 
   it('reports the winner outcome when a competing cancellation won the status swap', async () => {
@@ -720,5 +747,28 @@ describe('admin showtime routes — cancellation', () => {
       cancellationReason: 'An earlier reason',
     })
     expect(mocks.batch).toHaveBeenCalledTimes(1)
+    expect(mocks.notifyCancelledGuests).toHaveBeenCalledTimes(1)
+    expect(mocks.notifyCancelledGuests).toHaveBeenCalledWith({
+      showtimeId: SHOWTIME_ID,
+      cancelledAt: cancelledRow().cancelledAt,
+      reason: 'An earlier reason',
+    })
+  })
+
+  it('still returns the stored cancellation when notices are unavailable', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mocks.select.mockImplementationOnce(() => chain([futureRow()]))
+    mocks.batch.mockResolvedValueOnce([[{ id: SHOWTIME_ID }], [], []])
+    mocks.notifyCancelledGuests.mockRejectedValueOnce(new Error('mail down'))
+
+    const res = await cancel()
+
+    expect(res.status).toBe(200)
+    expect((await res.json()) as Record<string, unknown>).toMatchObject({
+      id: SHOWTIME_ID,
+      status: 'cancelled',
+    })
+    expect(error).toHaveBeenCalledTimes(1)
+    error.mockRestore()
   })
 })

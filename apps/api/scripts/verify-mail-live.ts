@@ -11,6 +11,7 @@ import {
 } from '../src/features/mail/index.js'
 import {
   bookingConfirmationEmail,
+  showtimeCancellationEmail,
   passwordResetEmail,
   staffInvitationEmail,
 } from '../src/features/mail/templates.js'
@@ -18,7 +19,8 @@ import {
 /**
  * B7.1 live rehearsal on the isolated database. Exercises the durable queue,
  * encrypted payload, Arabic templates, retry/terminal failure states and the
- * local adapter. Uses synthetic recipients and removes its rows afterwards;
+ * local adapter. B7.2 adds the showtime-cancellation notice template and kind.
+ * Uses synthetic recipients and removes its rows afterwards;
  * no provider key or guest credential is printed. Run with
  * `npm run verify:mail-live` (loads apps/api/.env.test).
  */
@@ -107,6 +109,41 @@ try {
     attempts: stored.map((row) => Number(row.attempts)),
     rtlTemplates: captured.every((message) => message.html?.includes('dir="rtl"')),
     noPlaintextCredential: stored.every((row) => !String(row.encrypted_payload).includes(credential)),
+  }
+
+  const cancellation = showtimeCancellationEmail({
+    reference: 'b71-cancel',
+    filmTitle: 'فيلم التحقق',
+    startsAt: '2030-07-15T16:00:00.000Z',
+    auditoriumName: 'القاعة أ',
+    seatLabels: ['A1'],
+    totalPiastres: 2500,
+    reason: 'صيانة القاعة',
+  })
+  await sendMail({
+    ...cancellation,
+    to: guest,
+    kind: 'showtime-cancellation',
+    deliveryKey: `${prefix}/cancellation`,
+  })
+  const [notice] = await rowsFor(`${prefix}/cancellation`)
+  assert.equal(notice.kind, 'showtime-cancellation')
+  assert.equal(notice.status, 'accepted')
+  assert.equal(Number(notice.attempts), 1)
+  assert.equal(notice.delivered_at, null)
+  const noticeCaptured = getCapturedMessages().find(
+    (message) => message.deliveryKey === `${prefix}/cancellation`,
+  )
+  assert.ok(noticeCaptured, 'the cancellation notice was not delivered locally')
+  assert.ok(noticeCaptured.html?.includes('dir="rtl"'))
+  assert.ok(noticeCaptured.text.includes('صيانة القاعة'))
+  assert.equal(noticeCaptured.text.match(/https?:\/\//g), null)
+  results.showtimeCancellation = {
+    kind: notice.kind,
+    status: notice.status,
+    rtl: noticeCaptured.html.includes('dir="rtl"'),
+    reasonIncluded: noticeCaptured.text.includes('صيانة القاعة'),
+    noPrivateLink: noticeCaptured.text.match(/https?:\/\//g) === null,
   }
 
   setMailAdapter({

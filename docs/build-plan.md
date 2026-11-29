@@ -81,7 +81,7 @@ D1–D8 were approved on 2026-11-22. Use them with the launch, booking, and oper
 - Keep booking status, arrival, and venue payment distinct. Start confirmed, unpaid, and not arrived. Record arrival and payment independently with timestamps and actor attribution. Staff can mark a confirmed booking as a no-show at or after start only when no arrival has been recorded.
 - Admins can cancel an upcoming showtime with a reason. In one operation, close bookings for that showtime and cancel its active bookings while preserving history and recorded payments. Staff handle any venue payment adjustments outside the website for this release. Cancellation requests and racing confirmations must leave consistent state.
 - B5.2 implementation note: a guest cancellation carries the private credential in an `X-Guest-Token` request header rather than the link's query string, so an access log, browser history or Referer never holds it. The read link keeps its existing query form for compatibility. Repeated cancellation is an idempotent success, so a lost response can be retried safely.
-- B5.4 implementation note: `POST /admin/showtimes/:id/cancel` closes the showtime, cancels every active booking with the same admin actor/reason/instant and releases every claim in one Neon transaction; repeated calls replays the stored outcome. A Postgres trigger takes `FOR SHARE` on the showtime row before any booking insert and refuses one whose showtime is no longer published, so a confirmation racing the cancellation cannot leave an active booking. There is no time or auditorium edit route: the admin cancels and publishes a new showtime. Guest notification delivery is B7.2.
+- B5.4 implementation note: `POST /admin/showtimes/:id/cancel` closes the showtime, cancels every active booking with the same admin actor/reason/instant and releases every claim in one Neon transaction; repeated calls replays the stored outcome. A Postgres trigger takes `FOR SHARE` on the showtime row before any booking insert and refuses one whose showtime is no longer published, so a confirmation racing the cancellation cannot leave an active booking. There is no time or auditorium edit route: the admin cancels and publishes a new showtime. Guest notification delivery was added in B7.2.
 
 ### D6 — Email delivery
 
@@ -186,7 +186,7 @@ Applies [D5](#d5--cancellation-attendance-and-venue-payments) and [D7](#d7--web-
 Applies [D2](#d2--guest-link-and-checkout-access) and [D6](#d6--email-delivery).
 
 - [x] **B7.1** Add a durable mail queue and a Resend production adapter to the mail interface started in B2.2. Send Arabic booking confirmations, staff invitations, and password-reset messages. Keep local or test delivery for development and CI. Verified 2026-11-29; evidence in `docs/progress-tracker.md#b71--durable-mail-queue-and-resend-adapter-2026-11-29`.
-- [ ] **B7.2** Notify affected guests after a showtime is cancelled and record the delivery outcome for each.
+- [x] **B7.2** Notify affected guests after a showtime is cancelled and record the delivery outcome for each. Verified 2026-11-29; evidence in `docs/progress-tracker.md#b72--showtime-cancellation-guest-notices-2026-11-29`.
 - [ ] **B7.3** Show delivery status and let staff resend the same unexpired confirmation link to the original email address. Verify that a failed delivery and a resend leave booking, seat state, and link expiry intact.
 
 ### B8 — Release and operations

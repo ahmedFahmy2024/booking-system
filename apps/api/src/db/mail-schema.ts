@@ -8,7 +8,12 @@ import { index, integer, pgTable, text, timestamp, uniqueIndex, uuid } from 'dri
  * future delivery webhook (B7.3). The body is stored encrypted because a guest
  * link credential must stay recoverable for resend but never appear in logs.
  */
-export const MAIL_KINDS = ['guest-link', 'staff-invitation', 'password-reset'] as const
+export const MAIL_KINDS = [
+  'guest-link',
+  'staff-invitation',
+  'password-reset',
+  'showtime-cancellation',
+] as const
 export type MailKind = (typeof MAIL_KINDS)[number]
 
 export const MAIL_STATUSES = ['pending', 'processing', 'accepted', 'failed'] as const

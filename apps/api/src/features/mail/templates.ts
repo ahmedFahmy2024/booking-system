@@ -115,6 +115,41 @@ export function guestLinkEmail(url: string): RenderedMail {
   }
 }
 
+/**
+ * B7.2: an admin cancelled the showtime. The frozen confirmation details stay
+ * in the notice so a guest can recognise the booking, but no private link or
+ * credential is included: a cancelled booking requires no action from them.
+ */
+export function showtimeCancellationEmail(input: {
+  reference: string
+  filmTitle: string
+  startsAt: string
+  auditoriumName: string
+  seatLabels: string[]
+  totalPiastres: number
+  reason: string
+}): RenderedMail {
+  const details = [
+    `الفيلم: ${input.filmTitle}`,
+    `الموعد: ${cairoDateTime(input.startsAt)} (بتوقيت القاهرة)`,
+    `القاعة: ${input.auditoriumName}`,
+    `المقاعد: ${input.seatLabels.join('، ')}`,
+    `الإجمالي: ${egp(input.totalPiastres)}`,
+    `رقم الحجز: ${input.reference}`,
+    `سبب الإلغاء: ${input.reason}`,
+    'تم إلغاء حجزك وإتاحة مقاعدك من جديد. لا يلزمك أي إجراء، وللاستفسار تواصل مع السينما واذكر رقم الحجز.',
+  ]
+  return {
+    subject: `إلغاء العرض — حجز ${input.reference}`,
+    text: ['نأسف لإلغاء العرض الذي كنت تحجزه.', ...details].join('\n'),
+    html: renderTemplate({
+      title: `إلغاء العرض — حجز ${input.reference}`,
+      heading: 'تم إلغاء العرض',
+      paragraphs: ['نأسف لإلغاء العرض الذي كنت تحجزه.', ...details],
+    }),
+  }
+}
+
 export function staffInvitationEmail(url: string): RenderedMail {
   const text = `تمت دعوتك للانضمام إلى طاقم السينما. عيّن كلمة المرور خلال 24 ساعة: ${url}`
   return {

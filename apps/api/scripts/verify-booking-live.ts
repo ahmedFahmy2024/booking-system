@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { neon } from '@neondatabase/serverless'
 import { app } from '../src/app.js'
 import { auth } from '../src/auth.js'
+import { decryptRecoverableSecret } from '../src/features/guest/credentials.js'
 import { clearCapturedMessages, getCapturedMessages } from '../src/features/mail/index.js'
 import { bookingCutoffAt, isBookingClosed } from '../src/features/showtimes/schedule.js'
 
@@ -102,6 +103,10 @@ async function cleanup() {
       WHERE target_id = ${id}
         OR target_id IN (SELECT id::text FROM bookings WHERE showtime_id = ${id})
     `
+  }
+  for (const id of showtimeIds) {
+    // B7.2: stable per-booking keys keep notices scoped to a fixture showtime.
+    await sql`DELETE FROM mail_messages WHERE delivery_key LIKE ${`showtime-cancellation/${id}/%`}`
   }
   for (const id of showtimeIds) {
     await sql`DELETE FROM booking_seats WHERE showtime_id = ${id}`
@@ -372,6 +377,16 @@ async function claimedSeats(id: string): Promise<string[]> {
 
 function guestMails(email: string): number {
   return getCapturedMessages().filter((message) => message.kind === 'guest-link' && message.to === email).length
+}
+
+async function cancellationNotices(showtimeId: string) {
+  return sql`
+    SELECT delivery_key, kind, status, attempts, provider_message_id, last_error,
+           delivered_at, recipient, encrypted_payload
+    FROM mail_messages
+    WHERE delivery_key LIKE ${`showtime-cancellation/${showtimeId}/%`}
+    ORDER BY delivery_key
+  `
 }
 
 const results: Record<string, unknown> = {}
@@ -1206,6 +1221,35 @@ try {
   assert.equal(adminBooking.status, 201, JSON.stringify(adminBooking.body))
   const mailsBeforeAdminCancel = guestMails(adminGuestEmail)
 
+  // B7.2: one booking on this showtime was already cancelled by its guest, so
+  // the showtime-cancellation event must not notify that older cancellation.
+  const earlyEmail = 'b72-early@example.com'
+  const earlyBooking = await confirm(
+    {
+      showtimeId: showtime.adminCancel,
+      seatIds: [seats.b2],
+      customerEmail: earlyEmail,
+      quotedUnitPricePiastres: 2500,
+    },
+    randomUUID(),
+    '203.0.113.49',
+  )
+  assert.equal(earlyBooking.status, 201, JSON.stringify(earlyBooking.body))
+  const earlyMail = getCapturedMessages().find(
+    (message) => message.kind === 'guest-link' && message.to === earlyEmail,
+  )
+  assert.ok(earlyMail, 'the early booking did not email a guest link')
+  const earlyLinkMatch = /(https?:\/\/[^\s]+)/.exec(earlyMail.text)
+  assert.ok(earlyLinkMatch, 'the early guest mail has no link')
+  const earlyToken = new URL(earlyLinkMatch[1]).searchParams.get('token')
+  assert.ok(earlyToken, 'the early guest link has no credential')
+  const earlyCancel = await guestCancel(
+    String(earlyBooking.body.reference),
+    earlyToken,
+    '203.0.113.50',
+  )
+  assert.equal(earlyCancel.status, 200, await earlyCancel.clone().text())
+
   const anonCancelShowtime = await adminCancelShowtime(showtime.adminCancel, adminReason)
   assert.equal(anonCancelShowtime.status, 401)
   assert.deepEqual(await anonCancelShowtime.json(), { error: 'authentication_required' })
@@ -1216,6 +1260,11 @@ try {
   assert.equal(blankShowtimeReason.status, 400)
   const [stillPublished] = await sql`SELECT status FROM showtimes WHERE id = ${showtime.adminCancel}`
   assert.equal(stillPublished.status, 'published')
+  assert.equal(
+    (await cancellationNotices(showtime.adminCancel)).length,
+    0,
+    'a denied or invalid cancellation sent a notice',
+  )
 
   const cancelledShowtime = await adminCancelShowtime(showtime.adminCancel, adminReason, cookie)
   assert.equal(cancelledShowtime.status, 200, await cancelledShowtime.clone().text())
@@ -1246,10 +1295,39 @@ try {
     new Date(storedShowtimeRow.cancelled_at).getTime(),
   )
   assert.ok(storedAdminBooking.idempotency_response, 'the frozen booking history was not preserved')
-  assert.deepEqual(await counts(showtime.adminCancel), { bookings: 1, claims: 0 })
+  assert.deepEqual(await counts(showtime.adminCancel), { bookings: 2, claims: 0 })
   const cancelledPublicRead = await app.request(`/showtimes/${showtime.adminCancel}`)
   assert.equal(cancelledPublicRead.status, 404, 'a cancelled showtime is still publicly readable')
   assert.equal(guestMails(adminGuestEmail), mailsBeforeAdminCancel, 'the cancellation sent email')
+
+  // B7.2: exactly one durable, encrypted, accepted notice for the booking
+  // cancelled by this event; the earlier guest cancellation gets no notice.
+  const notices = await cancellationNotices(showtime.adminCancel)
+  assert.equal(notices.length, 1, 'expected one notice for the showtime cancellation')
+  const notice = notices[0]
+  assert.equal(notice.kind, 'showtime-cancellation')
+  assert.equal(notice.status, 'accepted')
+  assert.equal(Number(notice.attempts), 1)
+  assert.ok(notice.provider_message_id)
+  assert.equal(notice.delivered_at, null, 'provider acceptance is not delivery')
+  assert.equal(notice.last_error, null)
+  assert.equal(
+    notice.delivery_key,
+    `showtime-cancellation/${showtime.adminCancel}/${String(adminBooking.body.reference)}`,
+  )
+  assert.equal(decryptRecoverableSecret(notice.recipient), adminGuestEmail)
+  const noticePayload = JSON.parse(decryptRecoverableSecret(notice.encrypted_payload)) as {
+    subject: string
+    text: string
+    html: string
+    locale: string
+  }
+  assert.equal(noticePayload.locale, 'ar-EG')
+  assert.ok(noticePayload.subject.includes(String(adminBooking.body.reference)))
+  assert.ok(noticePayload.text.includes(adminReason), 'the notice omits the stored reason')
+  assert.ok(noticePayload.text.includes('القاعة'), 'the notice omits the frozen auditorium')
+  assert.ok(!noticePayload.text.includes('gl_'), 'the notice carries a private credential')
+  assert.ok(!noticePayload.html.includes('href='), 'the notice carries a link')
 
   // A lost response can be retried with a different reason without rewriting.
   const repeatedShowtime = await adminCancelShowtime(
@@ -1268,6 +1346,12 @@ try {
     new Date(afterRepeatShowtime.cancelled_at).getTime(),
     new Date(storedShowtimeRow.cancelled_at).getTime(),
   )
+  const noticesAfterRepeat = await cancellationNotices(showtime.adminCancel)
+  assert.equal(noticesAfterRepeat.length, 1, 'the replay duplicated a guest notice')
+  assert.equal(noticesAfterRepeat[0].delivery_key, notice.delivery_key)
+  const noResendAfterReplay =
+    getCapturedMessages().filter((message) => message.kind === 'showtime-cancellation').length === 1
+  assert.ok(noResendAfterReplay, 'the accepted replay re-sent the notice')
 
   // New bookings are refused with the generic public denial, with no write.
   const blockedConfirm = await confirm(
@@ -1282,7 +1366,7 @@ try {
   )
   assert.equal(blockedConfirm.status, 404)
   assert.deepEqual(blockedConfirm.body, { error: 'showtime_not_found' })
-  assert.deepEqual(await counts(showtime.adminCancel), { bookings: 1, claims: 0 })
+  assert.deepEqual(await counts(showtime.adminCancel), { bookings: 2, claims: 0 })
   assert.equal(guestMails('b54-blocked@example.com'), 0)
 
   // A fresh key is denied, but the original key still replays the frozen 201:
@@ -1356,10 +1440,25 @@ try {
     bookings: raceConfirm.status === 201 ? 1 : 0,
     claims: 0,
   })
+  const raceNotices = await cancellationNotices(showtime.adminCancelRace)
+  assert.equal(raceNotices.length, raceConfirm.status === 201 ? 1 : 0)
 
   // Two admins with different reasons race on one showtime. The status CAS
   // lets one win; both callers report its stored outcome byte-identically.
   const { cookie: secondAdminCookie, actorId: secondAdminId } = await ensureSecondAdmin()
+  // A booking on this fixture makes the two-admin race exercise the B7.2
+  // concurrent same-key notice path as well as the stored actor/reason CAS.
+  const adminRaceBooking = await confirm(
+    {
+      showtimeId: showtime.adminCancelAdmins,
+      seatIds: [seats.b1],
+      customerEmail: 'b72-admins@example.com',
+      quotedUnitPricePiastres: 2500,
+    },
+    randomUUID(),
+    '203.0.113.51',
+  )
+  assert.equal(adminRaceBooking.status, 201, JSON.stringify(adminRaceBooking.body))
   const [adminRaceA, adminRaceB] = await Promise.all([
     adminCancelShowtime(showtime.adminCancelAdmins, 'First admin reason', cookie),
     adminCancelShowtime(showtime.adminCancelAdmins, 'Second admin reason', secondAdminCookie),
@@ -1384,6 +1483,14 @@ try {
   assert.equal(
     new Date(adminRaceBodyA.cancelledAt).getTime(),
     new Date(adminRaceStored.cancelled_at).getTime(),
+  )
+  const adminRaceNotices = await cancellationNotices(showtime.adminCancelAdmins)
+  assert.equal(adminRaceNotices.length, 1, 'the two-admin race duplicated a guest notice')
+  assert.equal(adminRaceNotices[0].status, 'accepted')
+  assert.equal(
+    getCapturedMessages().filter((message) => message.kind === 'showtime-cancellation').length,
+    2,
+    'a concurrent replay sent a second notice',
   )
 
   results.adminShowtimeCancellation = {
@@ -1413,6 +1520,29 @@ try {
     raceConfirmStatus: raceConfirm.status,
     raceCancelStatus: raceCancel.status,
     raceActiveBookings: Number(activeForCancelled.n),
+    notices: {
+      count: notices.length,
+      status: notice.status,
+      attempts: Number(notice.attempts),
+      deliveryKeyMatchesBooking:
+        notice.delivery_key ===
+        `showtime-cancellation/${showtime.adminCancel}/${String(adminBooking.body.reference)}`,
+      recipientDecrypted: decryptRecoverableSecret(notice.recipient) === adminGuestEmail,
+      arabicRtlPayload: noticePayload.locale === 'ar-EG' && noticePayload.html.includes('dir="rtl"'),
+      reasonIncluded: noticePayload.text.includes(adminReason),
+      noPrivateCredential: !noticePayload.text.includes('gl_') && !noticePayload.html.includes('href='),
+      deliveredAtNull: notice.delivered_at === null,
+      afterReplayCount: noticesAfterRepeat.length,
+      noResendAfterReplay,
+      earlierGuestCancellationNotified: false,
+      raceNoticeCount: raceNotices.length,
+      noNoticeOnDeniedCancellation: true,
+      competingAdminNoticeCount: adminRaceNotices.length,
+      competingAdminNoticeStatus: adminRaceNotices[0].status,
+      totalNoticesCaptured: getCapturedMessages().filter(
+        (message) => message.kind === 'showtime-cancellation',
+      ).length,
+    },
   }
 
   // B6.3: each successful significant staff write leaves one attributed audit
