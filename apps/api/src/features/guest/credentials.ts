@@ -112,3 +112,17 @@ export function matchesGuestCredential(
 export function guestLinkUrl(webUrl: string, reference: string, credential: string): string {
   return `${webUrl.replace(/\/$/, '')}/guest/bookings/${reference}?token=${credential}`
 }
+
+/**
+ * B7.1: queued email bodies also contain a private link, so they need the same
+ * recoverable encryption as the stored credential. These aliases deliberately
+ * reuse the derived key and AES-GCM format above; rotating GUEST_LINK_KEY
+ * invalidates both stored credentials and undelivered mail bodies.
+ */
+export function encryptRecoverableSecret(value: string): string {
+  return encryptGuestCredential(value)
+}
+
+export function decryptRecoverableSecret(payload: string): string {
+  return decryptGuestCredential(payload)
+}

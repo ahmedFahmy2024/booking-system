@@ -87,6 +87,7 @@ D1–D8 were approved on 2026-11-22. Use them with the launch, booking, and oper
 
 - Use Resend with a verified sender domain in production and a local or test mail adapter for development and CI. Send Arabic confirmations, staff account setup and reset messages, and showtime cancellation emails. [Resend domains](https://resend.com/docs/dashboard/domains/introduction)
 - Record outgoing messages durably in Postgres and deliver them after the booking or cancellation commits. Use stable delivery IDs for automatic retries, track delivery status and failures, and let staff trigger a separate resend. An email or retry failure leaves the booking and seats intact. Treat provider acceptance and delivery as different statuses. [Resend idempotency](https://resend.com/docs/dashboard/emails/idempotency-keys)
+- B7.1 implementation note: `mail_messages` stores an encrypted body and recipient, a stable `delivery_key` used as the Resend idempotency key, status (`pending`/`processing`/`accepted`/`failed`), attempts, retry time and provider id. `sendMail` enqueues after the business write and attempts delivery without failing it; if the queue write itself fails, it sends nothing so the delivery is not unrecorded. `drainMailQueue` claims due rows atomically with `FOR UPDATE SKIP LOCKED`, retries with bounded backoff on the single Node service or via `npm run mail:drain`, and recovers stale claims. `MAIL_DRIVER=resend` is explicit, with `RESEND_API_KEY` and a verified `MAIL_FROM`; development and CI stay local. `delivered_at` is reserved for a provider webhook in B7.3, so acceptance is not delivery.
 
 ### D7 — Web behavior and records
 
@@ -184,7 +185,7 @@ Applies [D5](#d5--cancellation-attendance-and-venue-payments) and [D7](#d7--web-
 
 Applies [D2](#d2--guest-link-and-checkout-access) and [D6](#d6--email-delivery).
 
-- [ ] **B7.1** Add a durable mail queue and a Resend production adapter to the mail interface started in B2.2. Send Arabic booking confirmations, staff invitations, and password-reset messages. Keep local or test delivery for development and CI.
+- [x] **B7.1** Add a durable mail queue and a Resend production adapter to the mail interface started in B2.2. Send Arabic booking confirmations, staff invitations, and password-reset messages. Keep local or test delivery for development and CI. Verified 2026-11-29; evidence in `docs/progress-tracker.md#b71--durable-mail-queue-and-resend-adapter-2026-11-29`.
 - [ ] **B7.2** Notify affected guests after a showtime is cancelled and record the delivery outcome for each.
 - [ ] **B7.3** Show delivery status and let staff resend the same unexpired confirmation link to the original email address. Verify that a failed delivery and a resend leave booking, seat state, and link expiry intact.
 

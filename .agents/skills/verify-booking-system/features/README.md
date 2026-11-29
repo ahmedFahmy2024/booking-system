@@ -10,3 +10,4 @@ Use the [verification skill](../SKILL.md) for launch, doctor, evidence, and clea
 - [Staff booking list, detail and occupancy](staff-bookings.md) — staff-only reads with reference/film/showtime/status filters, pagination in search params, frozen detail, occupancy counts, and the live/browser paths.
 - [Staff arrivals, payments and no-shows](staff-attendance.md) — independent attributed writes, the showtime-start no-show cutoff, compare-and-swap races, and the live/browser paths.
 - [Staff activity log](staff-activity.md) — attributed audit rows for significant staff changes, idempotent replays, the staff-only read projection, and the live/browser paths.
+- [Durable mail delivery](mail-delivery.md) — encrypted queue rows, retry/idempotency states, Arabic RTL templates, provider acceptance vs delivery, and the isolated-database rehearsal.

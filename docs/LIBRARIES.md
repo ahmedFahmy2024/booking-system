@@ -36,6 +36,7 @@ Versions were taken from `package.json` when this file was written. For exact li
 | `@hono/node-server` | 2.1.3 | api | Running the Hono app on Node. |
 | `@hono/zod-validator` | 0.9.1 | api | Validating request bodies with a Zod middleware. |
 | `better-auth` | 1.7.27 | api | Staff email/password sign-in, sessions, invitations, and password reset. |
+| `resend` | 6.41.0 | api | D6 production transactional email adapter behind the local/test adapter. |
 | `@better-auth/drizzle-adapter` | 1.7.27 | api | Drizzle-backed persistence for Better Auth. |
 | `drizzle-orm` | 0.45.4 | api | Schema and queries (SELECT/INSERT/...). |
 | `@neondatabase/serverless` | 1.2.1 | api | The Neon HTTP connection. |
@@ -149,7 +150,13 @@ Versions were taken from `package.json` when this file was written. For exact li
 - **In this project:** Configured in `apps/api/src/auth.ts` and mounted at `/api/auth/*` in `app.ts`. `src/auth/permissions.ts` defines the `admin` and `operations` roles; `src/auth/middleware.ts` reads the session and guards staff routes. The generated schema lives in `src/db/auth-schema.ts` and is re-exported by `src/db/schema.ts`. The first admin comes from `npm run admin:bootstrap`; later staff are invited by an admin with a 24-hour setup link. `src/features/mail/index.ts` is the local mail adapter until B7.1 adds Resend.
 - **Rule:** Do not build hand-rolled sessions, password hashing, or invitation tokens. Regenerate the Drizzle schema with `npx auth@latest generate` after changing auth options or plugins, and include the generated migration. Keep guest bookings account-free.
 
-#### 12. `drizzle-orm` (^0.45.4)
+##### 11b. `resend` (^6.41.0 — api)
+
+- **What it does:** Transactional email delivery through Resend's Node SDK.
+- **In this project:** `apps/api/src/features/mail/resend.ts` is selected only when `MAIL_DRIVER=resend`; it reads `RESEND_API_KEY` and `MAIL_FROM` and passes the durable row's `delivery_key` as the Resend idempotency key. The SDK returns `{ data, error }` rather than throwing, so the adapter checks `error` explicitly and classifies retryable (429/5xx) against terminal failures. Development and CI keep the in-memory local adapter. [Skill](../.agents/skills/resend/SKILL.md) · [D6](build-plan.md#d6--email-delivery)
+- **Rule:** Never call Resend from `apps/web`; never hardcode a key or `from` address; never log a recipient, link or credential. Verify a sender domain before production use. Do not add SMTP, Nodemailer or another email SDK.
+
+### 12. `drizzle-orm` (^0.45.4)
 
 - **What it does:** Type-safe ORM for the schema and queries.
 - **When to use it:** Defining tables in `src/db/schema.ts` and `.select()` / `.insert()` queries with `.innerJoin()` and `eq()`.
@@ -271,6 +278,7 @@ As stated in [`AGENTS.md`](../AGENTS.md): React + Vite in `apps/web`, a Hono API
 | `apps/web` forms | `react-hook-form`, `@hookform/resolvers`, `zod` | Formik / Yup / per-field `useState` |
 | `apps/api` | `hono`, `@hono/node-server`, `@hono/zod-validator` | Express / Fastify / manual validation |
 | Staff identity | `better-auth`, `@better-auth/drizzle-adapter` | hand-rolled sessions, password hashing, or JWT auth |
+| Email delivery | `resend` behind the local adapter | Nodemailer / SMTP / browser-side email calls |
 | Database | `drizzle-orm`, `@neondatabase/serverless`, `drizzle-kit` | Prisma / `pg` / raw SQL |
 | Unit tests | `vitest`, `@testing-library/react`, `jsdom` | Jest / Enzyme / happy-dom |
 | E2E tests | `@playwright/test` | Cypress / Puppeteer |

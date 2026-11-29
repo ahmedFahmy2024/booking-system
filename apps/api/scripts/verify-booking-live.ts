@@ -438,6 +438,27 @@ try {
   const link = new URL(linkMatch[1])
   const token = link.searchParams.get('token')
   assert.ok(token, 'the guest link has no credential')
+
+  // B7.1: the confirmation is also recorded durably after the booking commit.
+  const [mailRow] = await sql`
+    SELECT status, attempts, recipient, encrypted_payload, delivered_at
+    FROM mail_messages
+    WHERE delivery_key = ${`guest-link/${first.body.reference}`}
+  `
+  assert.ok(mailRow, 'the confirmation did not enqueue a mail row')
+  assert.equal(mailRow.status, 'accepted')
+  assert.equal(Number(mailRow.attempts), 1)
+  assert.equal(mailRow.delivered_at, null, 'provider acceptance is not delivery')
+  assert.ok(!String(mailRow.encrypted_payload).includes(token), 'the credential was stored in clear')
+  assert.ok(!String(mailRow.recipient).includes(idemEmail), 'the recipient was stored in clear')
+  results.mailQueue = {
+    status: mailRow.status,
+    attempts: Number(mailRow.attempts),
+    deliveredAt: mailRow.delivered_at,
+    noPlaintextCredential: !String(mailRow.encrypted_payload).includes(token),
+    noPlaintextRecipient: !String(mailRow.recipient).includes(idemEmail),
+  }
+
   const detailResponse = await app.request(link.pathname + link.search, {
     headers: { 'x-forwarded-for': '203.0.113.20' },
   })

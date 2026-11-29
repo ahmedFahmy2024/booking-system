@@ -7,6 +7,9 @@ export * from './auth-schema.js'
 // Cinema tables and their relations live in a focused module but are exported
 // here so drizzle-kit and the runtime Drizzle schema see the same single entry.
 export * from './cinema-schema.js'
+// B7.1: durable outgoing mail records. Exported from the single schema entry so
+// drizzle-kit and the runtime Drizzle client see the same table.
+export * from './mail-schema.js'
 
 export const services = pgTable('services', {
   id: serial('id').primaryKey(),

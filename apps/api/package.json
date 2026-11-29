@@ -18,7 +18,9 @@
     "auth:verify-flow": "tsx scripts/verify-auth-flow.ts",
     "verify:cinema-paths": "tsx --env-file=.env.test scripts/verify-cinema-paths.ts",
     "verify:booking-live": "tsx --env-file=.env.test scripts/verify-booking-live.ts",
+    "verify:mail-live": "tsx --env-file=.env.test scripts/verify-mail-live.ts",
     "seed:booking-e2e": "tsx --env-file=.env.test scripts/seed-booking-e2e.ts",
+    "mail:drain": "tsx scripts/drain-mail.ts",
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio"
   },
@@ -31,6 +33,7 @@
     "better-auth": "^1.7.27",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.13.16",
+    "resend": "^6.41.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

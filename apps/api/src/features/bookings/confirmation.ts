@@ -330,7 +330,15 @@ confirmationRoutes.post(
       throw error
     }
 
-    await sendGuestLink(input.customerEmail, reference, credential)
+    await sendGuestLink(input.customerEmail, reference, credential, {
+      details: {
+        filmTitle: response.filmTitle,
+        startsAt: response.startsAt,
+        auditoriumName: response.auditoriumName,
+        seatLabels: response.seatLabels,
+        totalPiastres: response.totalPiastres,
+      },
+    })
     return c.json(publicResponse(response, input.customerEmail), 201)
   },
 )

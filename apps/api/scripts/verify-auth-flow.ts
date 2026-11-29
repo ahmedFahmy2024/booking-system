@@ -4,6 +4,7 @@ import { and, desc, eq, like, ne, sql } from 'drizzle-orm'
 import { app } from '../src/app.js'
 import { getDb } from '../src/db/index.js'
 import { user, verification } from '../src/db/auth-schema.js'
+import { mailMessages } from '../src/db/mail-schema.js'
 import {
   clearCapturedMessages,
   getCapturedMessages,
@@ -85,6 +86,24 @@ async function run() {
   assert.ok(link?.includes('/reset-password/'), 'expected a password setup link')
   const token = new URL(link).pathname.split('/').filter(Boolean).pop()
   assert.ok(token, 'expected a reset token')
+
+  // B7.1: the invitation is also durably queued, with the token encrypted.
+  const [mailRow] = await getDb()
+    .select({
+      status: mailMessages.status,
+      attempts: mailMessages.attempts,
+      deliveredAt: mailMessages.deliveredAt,
+      encryptedPayload: mailMessages.encryptedPayload,
+    })
+    .from(mailMessages)
+    .where(eq(mailMessages.kind, 'staff-invitation'))
+    .orderBy(desc(mailMessages.createdAt))
+    .limit(1)
+  assert.ok(mailRow, 'the invitation was not durably recorded')
+  assert.equal(mailRow.status, 'accepted')
+  assert.equal(mailRow.attempts, 1)
+  assert.equal(mailRow.deliveredAt, null)
+  assert.ok(!mailRow.encryptedPayload.includes(token), 'the token was stored in clear')
 
   const [issued] = await getDb()
     .select({ expiresAt: verification.expiresAt })

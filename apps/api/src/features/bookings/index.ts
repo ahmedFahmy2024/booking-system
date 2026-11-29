@@ -26,7 +26,7 @@ import {
   verifyGuestLinkVerifier,
 } from '../guest/credentials.js'
 import { confirmationRoutes } from './confirmation.js'
-import { sendGuestLink } from './guest-link.js'
+import { resendDeliveryKey, sendGuestLink } from './guest-link.js'
 
 export const bookingsRoutes = new Hono<AuthEnv>()
 
@@ -135,7 +135,9 @@ bookingsRoutes.post('/:id/guest-link/resend', requireStaff, async (c) => {
     if (!verifyGuestLinkVerifier(booking.guestLinkVerifier, credential)) {
       return c.json({ error: 'guest_link_unavailable' }, 500)
     }
-    await sendGuestLink(booking.customerEmail, booking.reference, credential)
+    await sendGuestLink(booking.customerEmail, booking.reference, credential, {
+      deliveryKey: resendDeliveryKey(booking.reference),
+    })
     await recordStaffActivity({
       action: 'delivery.resend',
       outcome: 'resent',

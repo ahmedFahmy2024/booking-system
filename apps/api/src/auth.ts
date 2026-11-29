@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from 'node:crypto'
 import { drizzleAdapter } from '@better-auth/drizzle-adapter'
 import { betterAuth } from 'better-auth'
 import { admin } from 'better-auth/plugins/admin'
@@ -10,6 +11,7 @@ import { ac, adminRole, operationsRole } from './auth/permissions.js'
 import { getDb } from './db/index.js'
 import * as schema from './db/schema.js'
 import { sendMail } from './features/mail/index.js'
+import { passwordResetEmail, staffInvitationEmail } from './features/mail/templates.js'
 
 const isProduction = process.env.NODE_ENV === 'production'
 export const webUrl = process.env.APP_URL ?? 'http://localhost:5173'
@@ -39,17 +41,21 @@ export const auth = betterAuth({
     resetPasswordTokenExpiresIn: staffInvitationTtlSeconds,
     sendResetPassword: async ({ user, url }) => {
       // Better Auth URL-encodes callbackURL, so compare the decoded value.
-      const callbackURL = new URL(url).searchParams.get('callbackURL')
+      const parsed = new URL(url)
+      const callbackURL = parsed.searchParams.get('callbackURL')
       const invitation = callbackURL === `${webUrl}${invitationPath}`
+      const kind = invitation ? 'staff-invitation' : 'password-reset'
+      // Stable per token without storing the token itself in the delivery key.
+      const token = parsed.searchParams.get('token')
+      const tokenKey = token
+        ? createHash('sha256').update(token).digest('hex').slice(0, 24)
+        : randomUUID()
+      const mail = invitation ? staffInvitationEmail(url) : passwordResetEmail(url)
       await sendMail({
+        ...mail,
         to: user.email,
-        subject: invitation
-          ? 'دعوة لطاقم السينما — تعيين كلمة المرور'
-          : 'إعادة تعيين كلمة المرور',
-        text: invitation
-          ? `تمت دعوتك للانضمام إلى طاقم السينما. عيّن كلمة المرور خلال 24 ساعة: ${url}`
-          : `لتعيين كلمة مرور جديدة استخدم هذا الرابط: ${url}`,
-        kind: invitation ? 'staff-invitation' : 'password-reset',
+        kind,
+        deliveryKey: `${kind}/${user.id}/${tokenKey}`,
       })
     },
   },
