@@ -25,6 +25,7 @@ export default {
   keepBooking: 'Keep booking',
   cancelling: 'Cancelling...',
   cancelledNote: 'This booking was cancelled. The seats are available again.',
+  noShowNote: 'You were marked as a no-show for this showtime. Contact the cinema if you need help.',
   cancellationClosed: 'The cancellation deadline has passed; it closes two hours before the showtime.',
   cancellationFailed: 'Could not cancel the booking. Please try again.',
 } as const

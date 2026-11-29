@@ -6,15 +6,25 @@ export const staffBookingsSearchSchema = z.object({
   reference: z.string().max(120).default(''),
   filmId: z.union([z.literal(''), z.uuid()]).default(''),
   showtimeId: z.union([z.literal(''), z.uuid()]).default(''),
-  status: z.enum(['all', 'confirmed', 'cancelled']).default('all'),
+  status: z.enum(['all', 'confirmed', 'cancelled', 'no_show']).default('all'),
   period: z.enum(['upcoming', 'all']).default('upcoming'),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
 })
 export type StaffBookingsSearch = z.output<typeof staffBookingsSearchSchema>
 
-export const BOOKING_STATUSES = ['confirmed', 'cancelled'] as const
+export const BOOKING_STATUSES = ['confirmed', 'cancelled', 'no_show'] as const
 export const SHOWTIME_STATUSES = ['draft', 'published', 'cancelled'] as const
+
+/** D5: arrival, venue payment and no-show are independent, attributed facts. */
+const attendanceFields = {
+  arrivedAt: z.string().nullable(),
+  arrivedByUserId: z.string().nullable(),
+  paidAt: z.string().nullable(),
+  paidByUserId: z.string().nullable(),
+  noShowAt: z.string().nullable(),
+  noShowByUserId: z.string().nullable(),
+}
 
 const bookingItemSchema = z.object({
   id: z.uuid(),
@@ -30,6 +40,7 @@ const bookingItemSchema = z.object({
   unitPricePiastres: z.number().int().nullable(),
   totalPiastres: z.number().int().nullable(),
   cancelledAt: z.string().nullable(),
+  ...attendanceFields,
 })
 
 export const staffBookingListSchema = z.object({
@@ -51,6 +62,7 @@ const detailCommon = {
   cancelledAt: z.string().nullable(),
   cancelledByUserId: z.string().nullable(),
   cancellationReason: z.string().nullable(),
+  ...attendanceFields,
   guestLinkSent: z.boolean(),
   guestLinkExpiresAt: z.string().nullable(),
   showtimeId: z.uuid().nullable(),
@@ -121,6 +133,29 @@ export function staffBookingsQueryString(search: StaffBookingsSearch): string {
   return params.toString()
 }
 
+/** Fixed write responses. Timestamps and actor ids are always present on success. */
+export const staffArrivalResponseSchema = z.object({
+  id: z.uuid(),
+  reference: z.string(),
+  arrivedAt: z.string(),
+  arrivedByUserId: z.string(),
+})
+
+export const staffPaymentResponseSchema = z.object({
+  id: z.uuid(),
+  reference: z.string(),
+  paidAt: z.string(),
+  paidByUserId: z.string(),
+})
+
+export const staffNoShowResponseSchema = z.object({
+  id: z.uuid(),
+  reference: z.string(),
+  status: z.literal('no_show'),
+  noShowAt: z.string(),
+  noShowByUserId: z.string(),
+})
+
 export type StaffBookingMessageKey =
   | 'bookingNotFound'
   | 'showtimeNotFound'
@@ -138,4 +173,23 @@ export function staffBookingErrorKey(
   if (code === 'showtime_not_found') return 'showtimeNotFound'
   if (code === 'showtime_not_ready') return 'showtimeNotReady'
   return fallback
+}
+
+export type StaffAttendanceMessageKey =
+  | 'bookingNotConfirmed'
+  | 'bookingAlreadyArrived'
+  | 'bookingNoShow'
+  | 'showtimeNotStarted'
+  | 'bookingNotPayable'
+  | 'attendanceFailed'
+
+/** Conflict codes from the attendance writes, surfaced without raw error text. */
+export function staffAttendanceErrorKey(error: unknown): StaffAttendanceMessageKey {
+  const code = error instanceof ApiRequestError ? error.code : null
+  if (code === 'booking_not_confirmed') return 'bookingNotConfirmed'
+  if (code === 'booking_already_arrived') return 'bookingAlreadyArrived'
+  if (code === 'booking_no_show') return 'bookingNoShow'
+  if (code === 'showtime_not_started') return 'showtimeNotStarted'
+  if (code === 'booking_not_payable') return 'bookingNotPayable'
+  return 'attendanceFailed'
 }

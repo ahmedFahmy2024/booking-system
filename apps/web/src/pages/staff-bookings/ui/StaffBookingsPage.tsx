@@ -53,6 +53,9 @@ export function StaffBookingsPage({ search }: { search: StaffBookingsSearch }) {
     <main className="mx-auto flex max-w-[1100px] flex-col gap-6 px-4 py-8">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h1 className="text-2xl font-semibold">{t('heading')}</h1>
+        <Link to="/staff/activity" className="text-sm underline underline-offset-4">
+          {t('activityLogLink')}
+        </Link>
         <p className="text-sm text-muted-foreground" aria-live="polite">
           {t('resultsCount', { count: data.total })}
           {isFetching && (
@@ -100,6 +103,7 @@ export function StaffBookingsPage({ search }: { search: StaffBookingsSearch }) {
                   <NativeSelectOption value="all">{t('statusAll')}</NativeSelectOption>
                   <NativeSelectOption value="confirmed">{t('statusConfirmed')}</NativeSelectOption>
                   <NativeSelectOption value="cancelled">{t('statusCancelled')}</NativeSelectOption>
+                  <NativeSelectOption value="no_show">{t('statusNoShow')}</NativeSelectOption>
                 </NativeSelect>
               </Field>
               <Field>
@@ -172,8 +176,20 @@ export function StaffBookingsPage({ search }: { search: StaffBookingsSearch }) {
                     {item.totalPiastres !== null && (
                       <span>{formatEgp(item.totalPiastres, locale)}</span>
                     )}
-                    <Badge variant={item.status === 'cancelled' ? 'secondary' : 'default'}>
-                      {item.status === 'cancelled' ? t('statusCancelled') : t('statusConfirmed')}
+                    <Badge
+                      variant={
+                        item.status === 'cancelled'
+                          ? 'secondary'
+                          : item.status === 'no_show'
+                            ? 'destructive'
+                            : 'default'
+                      }
+                    >
+                      {item.status === 'cancelled'
+                        ? t('statusCancelled')
+                        : item.status === 'no_show'
+                          ? t('statusNoShow')
+                          : t('statusConfirmed')}
                     </Badge>
                   </div>
                 </CardContent>

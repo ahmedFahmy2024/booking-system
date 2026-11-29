@@ -181,6 +181,15 @@ export function isShowtimeCancellationClosed(startsAt: Date, now: Date = new Dat
   return now.getTime() >= startsAt.getTime()
 }
 
+/**
+ * D5/B6.2: an unattended booking can be marked no-show from the showtime start.
+ * The start instant itself already qualifies; before it, the guest may still
+ * arrive. This is the positive form of the shared start boundary.
+ */
+export function isShowtimeStarted(startsAt: Date, now: Date = new Date()): boolean {
+  return now.getTime() >= startsAt.getTime()
+}
+
 /** A claimed seat is unavailable; so is one the auditorium took out of service. */
 export function isSeatAvailable(
   seat: { id: string; outOfService: boolean },

@@ -7,11 +7,20 @@ import { StaffBookingDetailPage } from './StaffBookingDetailPage'
 const mocks = vi.hoisted(() => ({
   useStaffBooking: vi.fn(),
   useStaffOccupancy: vi.fn(),
+  useStaffArrival: vi.fn(),
+  useStaffPayment: vi.fn(),
+  useStaffNoShow: vi.fn(),
 }))
 
 vi.mock('../model/useStaffBookings', () => ({
   useStaffBooking: mocks.useStaffBooking,
   useStaffOccupancy: mocks.useStaffOccupancy,
+}))
+
+vi.mock('../model/useStaffAttendance', () => ({
+  useStaffArrival: mocks.useStaffArrival,
+  useStaffPayment: mocks.useStaffPayment,
+  useStaffNoShow: mocks.useStaffNoShow,
 }))
 
 vi.mock('@tanstack/react-router', () => ({
@@ -46,6 +55,12 @@ const cinemaDetail: StaffBookingDetail = {
   cancelledAt: '2026-11-27T11:00:00.000Z',
   cancelledByUserId: 'admin-1',
   cancellationReason: 'Guest request',
+  arrivedAt: null,
+  arrivedByUserId: null,
+  paidAt: null,
+  paidByUserId: null,
+  noShowAt: null,
+  noShowByUserId: null,
   guestLinkSent: true,
   guestLinkExpiresAt: '2026-12-08T16:00:00.000Z',
   showtimeId: '44444444-4444-4444-8444-444444444444',
@@ -77,6 +92,10 @@ beforeEach(() => {
   vi.resetAllMocks()
   mocks.useStaffBooking.mockReturnValue({ data: cinemaDetail })
   mocks.useStaffOccupancy.mockReturnValue({ data: occupancy })
+  const mutation = { mutate: vi.fn(), isPending: false }
+  mocks.useStaffArrival.mockReturnValue(mutation)
+  mocks.useStaffPayment.mockReturnValue(mutation)
+  mocks.useStaffNoShow.mockReturnValue(mutation)
 })
 
 describe('StaffBookingDetailPage', () => {
@@ -100,5 +119,41 @@ describe('StaffBookingDetailPage', () => {
     render(<StaffBookingDetailPage bookingId={cinemaDetail.id} backSearch={backSearch} />)
     expect(screen.getByText('Haircut')).toBeDefined()
     expect(mocks.useStaffOccupancy).not.toHaveBeenCalled()
+  })
+
+  it('shows attendance attribution and the actions panel for an active booking', () => {
+    const attendedAt = '2026-12-01T15:30:00.000Z'
+    mocks.useStaffBooking.mockReturnValue({
+      data: {
+        ...cinemaDetail,
+        status: 'confirmed',
+        cancelledAt: null,
+        cancelledByUserId: null,
+        cancellationReason: null,
+        arrivedAt: attendedAt,
+        arrivedByUserId: 'ops-1',
+        paidAt: attendedAt,
+        paidByUserId: 'admin-1',
+      },
+    })
+    render(<StaffBookingDetailPage bookingId={cinemaDetail.id} backSearch={backSearch} />)
+    expect(screen.getByText('ops-1')).toBeDefined()
+    expect(screen.getByText('admin-1')).toBeDefined()
+    expect(screen.getByRole('heading', { name: 'تسجيل الحضور والدفع' })).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'تسجيل الوصول' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'تسجيل الدفع في المكان' })).toBeNull()
+  })
+
+  it('shows a no-show badge and keeps only payment available', () => {
+    mocks.useStaffBooking.mockReturnValue({ data: { ...cinemaDetail, status: 'no_show' } })
+    render(<StaffBookingDetailPage bookingId={cinemaDetail.id} backSearch={backSearch} />)
+    expect(screen.getByText('لم يحضر')).toBeDefined()
+    expect(screen.getByRole('button', { name: 'تسجيل الدفع في المكان' })).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'تحديد كغياب' })).toBeNull()
+  })
+
+  it('keeps the attendance panel hidden for a cancelled booking', () => {
+    render(<StaffBookingDetailPage bookingId={cinemaDetail.id} backSearch={backSearch} />)
+    expect(screen.queryByRole('heading', { name: 'تسجيل الحضور والدفع' })).toBeNull()
   })
 })

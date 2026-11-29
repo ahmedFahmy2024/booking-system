@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => {
   const remove = vi.fn()
   const deleteWhere = vi.fn()
   const batch = vi.fn()
+  const onConflictDoNothing = vi.fn()
 
   return {
     select: vi.fn(),
@@ -24,6 +25,7 @@ const mocks = vi.hoisted(() => {
     from,
     values,
     returning,
+    onConflictDoNothing,
     getSession,
     where,
     limit,
@@ -120,7 +122,11 @@ beforeEach(() => {
   mocks.select.mockReturnValue({ from: mocks.from })
   mocks.insert.mockReturnValue({ values: mocks.values })
   mocks.from.mockReturnValue({ leftJoin: mocks.leftJoin, where: mocks.where })
-  mocks.values.mockReturnValue({ returning: mocks.returning })
+  mocks.values.mockReturnValue({
+    returning: mocks.returning,
+    onConflictDoNothing: mocks.onConflictDoNothing,
+  })
+  mocks.onConflictDoNothing.mockResolvedValue(undefined)
   mocks.leftJoin.mockResolvedValue([])
   mocks.where.mockReturnValue({ limit: mocks.limit, returning: mocks.returning })
   mocks.limit.mockResolvedValue([])
@@ -371,6 +377,14 @@ describe('bookings routes', () => {
       expect(mocks.update).not.toHaveBeenCalled()
       expect(mocks.set).not.toHaveBeenCalled()
       expect(JSON.stringify(body)).not.toContain(credential)
+      expect(mocks.values).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'delivery.resend',
+          outcome: 'resent',
+          targetType: 'booking',
+          targetId: bookingId,
+        }),
+      )
     })
 
     it('refuses to resend an expired link and leaves its expiry unchanged', async () => {
@@ -386,6 +400,7 @@ describe('bookings routes', () => {
       expect(getCapturedMessages()).toHaveLength(0)
       expect(mocks.update).not.toHaveBeenCalled()
       expect(mocks.set).not.toHaveBeenCalled()
+      expect(mocks.values).not.toHaveBeenCalled()
     })
 
     it('issues a first link for a backfilled row that has no credential', async () => {
@@ -411,6 +426,14 @@ describe('bookings routes', () => {
       const newCredential = getCapturedMessages()[0].text.match(/token=(gl_[A-Za-z0-9_-]+)/)?.[1]
       expect(newCredential).toBeDefined()
       expect(verifyGuestLinkVerifier(written.guestLinkVerifier, newCredential!)).toBe(true)
+      expect(mocks.values).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'delivery.resend',
+          outcome: 'resent',
+          targetType: 'booking',
+          targetId: bookingId,
+        }),
+      )
     })
   })
 
@@ -500,6 +523,17 @@ describe('bookings routes', () => {
       })
       expect(mocks.deleteWhere).toHaveBeenCalledTimes(1)
       expect(getCapturedMessages()).toHaveLength(0)
+      expect(mocks.values).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'booking.cancel',
+          outcome: 'cancelled',
+          actorUserId: actorId,
+          targetType: 'booking',
+          targetId: cancelId,
+          reason,
+          occurredAt: now,
+        }),
+      )
     })
 
     it('uses the stored start instant for a legacy row without a frozen snapshot', async () => {
@@ -575,6 +609,15 @@ describe('bookings routes', () => {
       expect(firstBody.cancellationReason).toBe('Original reason')
       expect(firstBody.cancelledByUserId).toBe('ops-9')
       expect(mocks.batch).not.toHaveBeenCalled()
+      // The replay re-appends idempotently with the stored actor and instant.
+      expect(mocks.values).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: 'booking.cancel',
+          actorUserId: 'ops-9',
+          targetId: cancelId,
+          occurredAt: new Date('2026-11-27T09:00:00.000Z'),
+        }),
+      )
     })
 
     it('does not overwrite the winner of a competing cancellation', async () => {

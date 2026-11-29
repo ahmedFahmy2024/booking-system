@@ -1,6 +1,6 @@
 import { zValidator } from '@hono/zod-validator'
 import { and, asc, eq, inArray, ne } from 'drizzle-orm'
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { z } from 'zod'
 import type { AuthEnv } from '../../auth/middleware.js'
 import { requireAdmin } from '../../auth/middleware.js'
@@ -14,6 +14,7 @@ import {
 } from '../../db/cinema-schema.js'
 import { getDb } from '../../db/index.js'
 import { bookingSeats, bookings } from '../../db/schema.js'
+import { recordStaffActivity } from '../activity/index.js'
 import { cairoWallClockToInstant, isShowtimeCancellationClosed, occupancyOf } from './schedule.js'
 
 /**
@@ -132,6 +133,15 @@ showtimeAdminRoutes.post('/', requireAdmin, zValidator('json', createShowtimeSch
     throw error
   }
 
+  await recordStaffActivity({
+    action: 'showtime.create',
+    outcome: 'created',
+    actor: { id: c.get('session')!.user.id, name: c.get('session')!.user.name },
+    targetType: 'showtime',
+    targetId: created[0].id,
+    eventKey: `showtime.create:${created[0].id}`,
+  })
+
   return c.json(showtimeView(created[0]), 201)
 })
 
@@ -210,6 +220,16 @@ showtimeAdminRoutes.post(
     }
     if (updated.length === 0) return c.json({ error: 'invalid_status_transition' }, 409)
 
+    await recordStaffActivity({
+      action: 'showtime.publish',
+      outcome: 'published',
+      actor: { id: c.get('session')!.user.id, name: c.get('session')!.user.name },
+      targetType: 'showtime',
+      targetId: id,
+      // A draft can only be published once, so the id alone identifies the event.
+      eventKey: `showtime.publish:${id}`,
+    })
+
     return c.json(showtimeView(updated[0]))
   },
 )
@@ -227,16 +247,42 @@ showtimeAdminRoutes.patch(
     const updated = await db
       .update(showtimes)
       .set({ pricePiastres })
-      .where(and(eq(showtimes.id, id), ne(showtimes.status, 'cancelled')))
+      // An identical retry is a no-op: it must not append a second audit row.
+      .where(
+        and(
+          eq(showtimes.id, id),
+          ne(showtimes.status, 'cancelled'),
+          ne(showtimes.pricePiastres, pricePiastres),
+        ),
+      )
       .returning()
-    if (updated.length > 0) return c.json(showtimeView(updated[0]))
+    if (updated.length > 0) {
+      await recordStaffActivity({
+        action: 'showtime.price_change',
+        outcome: 'repriced',
+        actor: { id: c.get('session')!.user.id, name: c.get('session')!.user.name },
+        targetType: 'showtime',
+        targetId: id,
+        eventKey: `showtime.price_change:${id}:${pricePiastres}`,
+      })
+      return c.json(showtimeView(updated[0]))
+    }
 
-    const [existing] = await db
-      .select({ id: showtimes.id })
-      .from(showtimes)
-      .where(eq(showtimes.id, id))
-      .limit(1)
+    const [existing] = await db.select().from(showtimes).where(eq(showtimes.id, id)).limit(1)
     if (!existing) return c.json({ error: 'showtime_not_found' }, 404)
+    if (existing.pricePiastres === pricePiastres && existing.status !== 'cancelled') {
+      // Replay repair: the response is still valid, but the audit append may
+      // have failed after the write committed. The fixed key makes this safe.
+      await recordStaffActivity({
+        action: 'showtime.price_change',
+        outcome: 'repriced',
+        actor: { id: c.get('session')!.user.id, name: c.get('session')!.user.name },
+        targetType: 'showtime',
+        targetId: id,
+        eventKey: `showtime.price_change:${id}:${pricePiastres}`,
+      })
+      return c.json(showtimeView(existing))
+    }
     return c.json({ error: 'invalid_status_transition' }, 409)
   },
 )
@@ -287,6 +333,20 @@ function showtimeCancelledResponse(row: ShowtimeCancellationRow) {
   }
 }
 
+/** Replaying a lost response re-appends idempotently using the stored instant. */
+async function replayCancellationActivity(c: Context<AuthEnv>, row: ShowtimeCancellationRow) {
+  if (!row.cancelledAt || !row.cancelledByUserId) return
+  await recordStaffActivity({
+    action: 'showtime.cancel',
+    outcome: 'cancelled',
+    actor: { id: row.cancelledByUserId, name: c.get('session')!.user.name },
+    targetType: 'showtime',
+    targetId: row.id,
+    reason: row.cancellationReason,
+    occurredAt: row.cancelledAt,
+  })
+}
+
 showtimeAdminRoutes.post(
   '/:id/cancel',
   requireAdmin,
@@ -302,7 +362,10 @@ showtimeAdminRoutes.post(
 
     // A lost response can be retried safely: report the stored outcome without
     // a second write or a second actor/reason replacing the first one.
-    if (row.status === 'cancelled') return c.json(showtimeCancelledResponse(row))
+    if (row.status === 'cancelled') {
+      await replayCancellationActivity(c, row)
+      return c.json(showtimeCancelledResponse(row))
+    }
 
     // Take the instant after the read and use that same instant in the write so
     // a slow read cannot admit a cancellation that commits after the start.
@@ -342,8 +405,19 @@ showtimeAdminRoutes.post(
     if (!updated || updated.length === 0) {
       const winner = await readShowtimeCancellation(id)
       if (!winner) return c.json({ error: 'showtime_not_found' }, 404)
+      await replayCancellationActivity(c, winner)
       return c.json(showtimeCancelledResponse(winner))
     }
+
+    await recordStaffActivity({
+      action: 'showtime.cancel',
+      outcome: 'cancelled',
+      actor: { id: actorId, name: c.get('session')!.user.name },
+      targetType: 'showtime',
+      targetId: id,
+      reason,
+      occurredAt: now,
+    })
 
     return c.json(
       showtimeCancelledResponse({

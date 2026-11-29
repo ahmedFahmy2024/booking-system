@@ -1,6 +1,6 @@
 import { zValidator } from '@hono/zod-validator'
 import { and, eq } from 'drizzle-orm'
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { z } from 'zod'
 import type { AuthEnv } from '../../auth/middleware.js'
 import { requireStaff } from '../../auth/middleware.js'
@@ -13,6 +13,7 @@ import {
   type StoredConfirmationResponse,
 } from '../../db/schema.js'
 import { rateLimit } from '../../rate-limit.js'
+import { recordStaffActivity } from '../activity/index.js'
 import { isStaffCancellationClosed } from '../showtimes/schedule.js'
 import {
   createBookingReference,
@@ -99,6 +100,10 @@ bookingsRoutes.post(
 // unexpired credential is decrypted and re-emailed; expiry is never rewritten.
 bookingsRoutes.post('/:id/guest-link/resend', requireStaff, async (c) => {
   const id = c.req.param('id')
+  const actor = {
+    id: c.get('session')!.user.id,
+    name: c.get('session')!.user.name,
+  }
   const [booking] = await getDb()
     .select({
       id: bookings.id,
@@ -131,6 +136,13 @@ bookingsRoutes.post('/:id/guest-link/resend', requireStaff, async (c) => {
       return c.json({ error: 'guest_link_unavailable' }, 500)
     }
     await sendGuestLink(booking.customerEmail, booking.reference, credential)
+    await recordStaffActivity({
+      action: 'delivery.resend',
+      outcome: 'resent',
+      actor,
+      targetType: 'booking',
+      targetId: booking.id,
+    })
     return c.json({ id: booking.id, sent: true })
   }
 
@@ -152,6 +164,13 @@ bookingsRoutes.post('/:id/guest-link/resend', requireStaff, async (c) => {
     .where(eq(bookings.id, booking.id))
 
   await sendGuestLink(booking.customerEmail, booking.reference, credential)
+  await recordStaffActivity({
+    action: 'delivery.resend',
+    outcome: 'resent',
+    actor,
+    targetType: 'booking',
+    targetId: booking.id,
+  })
   return c.json({ id: booking.id, sent: true })
 })
 
@@ -211,6 +230,25 @@ function staffBookingStartsAt(row: StaffCancellationRow): Date {
   return row.idempotencyResponse ? new Date(row.idempotencyResponse.startsAt) : row.startsAt
 }
 
+/**
+ * A replay of a lost response returns the stored outcome without a new write.
+ * Recording again with that stored instant is idempotent and also repairs an
+ * audit row whose original append failed after the cancellation committed.
+ * Guest cancellations have no staff actor and are not staff activity.
+ */
+async function replayCancellationActivity(c: Context<AuthEnv>, row: StaffCancellationRow) {
+  if (!row.cancelledAt || !row.cancelledByUserId) return
+  await recordStaffActivity({
+    action: 'booking.cancel',
+    outcome: 'cancelled',
+    actor: { id: row.cancelledByUserId, name: c.get('session')!.user.name },
+    targetType: 'booking',
+    targetId: row.id,
+    reason: row.cancellationReason,
+    occurredAt: row.cancelledAt,
+  })
+}
+
 bookingsRoutes.post(
   '/:id/cancel',
   requireStaff,
@@ -226,7 +264,10 @@ bookingsRoutes.post(
 
     // A lost response can be retried safely: report the stored outcome without
     // a second write or a second actor/reason replacing the first one.
-    if (row.status === 'cancelled') return c.json(staffCancelledResponse(row))
+    if (row.status === 'cancelled') {
+      await replayCancellationActivity(c, row)
+      return c.json(staffCancelledResponse(row))
+    }
 
     // Staff may act inside the two-hour window where a guest no longer can,
     // but not once the showtime itself has started. Re-check with the exact
@@ -257,8 +298,19 @@ bookingsRoutes.post(
     if (!updated || updated.length === 0) {
       const winner = await readStaffBooking(id)
       if (!winner) return c.json({ error: 'booking_not_found' }, 404)
+      await replayCancellationActivity(c, winner)
       return c.json(staffCancelledResponse(winner))
     }
+
+    await recordStaffActivity({
+      action: 'booking.cancel',
+      outcome: 'cancelled',
+      actor: { id: actorId, name: c.get('session')!.user.name },
+      targetType: 'booking',
+      targetId: id,
+      reason,
+      occurredAt: now,
+    })
 
     return c.json(
       staffCancelledResponse({

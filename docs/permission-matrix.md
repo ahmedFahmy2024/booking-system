@@ -31,6 +31,7 @@ An admin also holds the operations capabilities. There are no custom roles in th
 | Mark an unattended booking as a no-show from showtime start | Deny | Deny | Allow | Allow |
 | Cancel a booking on the guest's request before showtime start, with actor and reason | Deny | Deny | Allow | Allow |
 | View delivery status and resend the confirmation link to the original email | Deny | Deny | Allow | Allow |
+| View the staff activity log (actor, time, outcome; no guest contact detail) | Deny | Deny | Allow | Allow |
 | List and provision staff; assign or change role; deactivate or reactivate staff | Deny | Deny | Deny | Allow |
 | Enter and change film data | Deny | Deny | Deny | Allow |
 | Create auditoriums and configure seat maps (numbered rows, seats, aisles, out-of-service seats) | Deny | Deny | Deny | Allow |
@@ -58,7 +59,7 @@ A booking reference alone is not a credential. Staff may search by reference ins
 - The guest booking link is a bearer secret scoped to one booking and valid through seven days after its showtime (B2.4). Invalid, expired, and wrong-booking links receive the same generic denial so a caller cannot probe which bookings exist.
 - Staff resends reuse the unexpired link and go to the booking's original email. A resend does not extend expiry. [Approved link decision](build-plan.md#d2--guest-link-and-checkout-access)
 - Guest cancellation keeps the two-hour cutoff. A failed email delivery leaves the booking confirmed and does not grant extra access.
-- Significant staff actions record actor, time, and outcome (B6.3); staff cancellations also record the reason.
+- Significant staff actions record actor, time, and outcome (B6.3); staff cancellations also record the reason. The activity log is readable by both staff roles and written only by server-side handlers after an allowed change; a denied or replayed request writes no row.
 
 ## B2.1 acceptance criteria and evidence
 

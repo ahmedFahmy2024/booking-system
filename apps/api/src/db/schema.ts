@@ -20,8 +20,8 @@ export const services = pgTable('services', {
 // new bookings also supply an explicit generated reference.
 const referenceDefault = sql`'bkg_' || replace(gen_random_uuid()::text, '-', '')`
 
-/** B5: cancellation is a status change, never a booking deletion (D5 history). */
-export const BOOKING_STATUSES = ['confirmed', 'cancelled'] as const
+/** B5/B6.2: cancellation and no-show are status changes, never deletions (D5 history). */
+export const BOOKING_STATUSES = ['confirmed', 'cancelled', 'no_show'] as const
 export type BookingStatus = (typeof BOOKING_STATUSES)[number]
 
 /**
@@ -69,9 +69,9 @@ export const bookings = pgTable('bookings', {
   /** Accepted total snapshotted at confirmation; NULL on prototype rows. */
   totalPiastres: integer('total_piastres'),
   /**
-   * D5: cancellation changes status, not arrival or venue payment. The default
-   * backfills prototype rows as confirmed without rewriting existing data.
-   * No CHECK constraint so B6 can add `no_show` without another migration.
+   * D5: cancellation and no-show change status, not arrival or venue payment.
+   * The default backfills prototype rows as confirmed without rewriting data.
+   * No CHECK constraint: the allowed values are owned by BOOKING_STATUSES.
    */
   status: text('status').$type<BookingStatus>().notNull().default('confirmed'),
   /** Set when a guest or staff cancellation is accepted; no actor for guests. */
@@ -87,6 +87,24 @@ export const bookings = pgTable('bookings', {
   }),
   /** Required, trimmed reason for a staff cancellation; NULL otherwise. */
   cancellationReason: text('cancellation_reason'),
+  /** D5: arrival is independent of status and venue payment. */
+  arrivedAt: timestamp('arrived_at', { withTimezone: true }),
+  /** Staff member who recorded the arrival; attribution survives deactivation. */
+  arrivedByUserId: text('arrived_by_user_id').references(() => user.id, {
+    onDelete: 'set null',
+  }),
+  /** D5: venue payment is recorded independently of arrival and status. */
+  paidAt: timestamp('paid_at', { withTimezone: true }),
+  /** Staff member who recorded the at-venue payment. */
+  paidByUserId: text('paid_by_user_id').references(() => user.id, {
+    onDelete: 'set null',
+  }),
+  /** D5: set when an unattended confirmed booking is marked no-show at/after start. */
+  noShowAt: timestamp('no_show_at', { withTimezone: true }),
+  /** Staff member who marked the no-show. */
+  noShowByUserId: text('no_show_by_user_id').references(() => user.id, {
+    onDelete: 'set null',
+  }),
   /** D4: stable key from the guest's confirmation attempt; NULL on older rows. */
   idempotencyKey: text('idempotency_key'),
   /** SHA-256 of the canonical request; reusing the key with another payload conflicts. */
@@ -132,3 +150,68 @@ export const bookingSeatsRelations = relations(bookingSeats, ({ one }) => ({
   booking: one(bookings, { fields: [bookingSeats.bookingId], references: [bookings.id] }),
   showtime: one(showtimes, { fields: [bookingSeats.showtimeId], references: [showtimes.id] }),
 }))
+
+/**
+ * B6.3 / D7: a durable audit trail for significant staff actions that change a
+ * booking, delivery, staff access or a showtime. Each row records who acted
+ * (id plus a name snapshot that survives deactivation), when, what changed and
+ * the resulting outcome. No guest credential or contact detail is stored here.
+ * The event key makes a replay of an already recorded outcome idempotent.
+ */
+export const STAFF_ACTIVITY_ACTIONS = [
+  'booking.cancel',
+  'booking.arrival',
+  'booking.payment',
+  'booking.no_show',
+  'showtime.create',
+  'showtime.publish',
+  'showtime.price_change',
+  'showtime.cancel',
+  'staff.invite',
+  'staff.role_change',
+  'staff.deactivate',
+  'staff.reactivate',
+  'delivery.resend',
+] as const
+export type StaffActivityAction = (typeof STAFF_ACTIVITY_ACTIONS)[number]
+
+export const STAFF_ACTIVITY_OUTCOMES = [
+  'created',
+  'cancelled',
+  'arrived',
+  'paid',
+  'no_show',
+  'published',
+  'repriced',
+  'role_changed',
+  'deactivated',
+  'reactivated',
+  'invited',
+  'resent',
+] as const
+export type StaffActivityOutcome = (typeof STAFF_ACTIVITY_OUTCOMES)[number]
+
+export const STAFF_ACTIVITY_TARGET_TYPES = ['booking', 'showtime', 'staff'] as const
+export type StaffActivityTargetType = (typeof STAFF_ACTIVITY_TARGET_TYPES)[number]
+
+export const staffActivity = pgTable('staff_activity', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  /** Stable identity of the event so a replay never writes a second row. */
+  eventKey: text('event_key').notNull().unique(),
+  action: text('action').$type<StaffActivityAction>().notNull(),
+  outcome: text('outcome').$type<StaffActivityOutcome>().notNull(),
+  /** Staff are deactivated rather than deleted, but an out-of-band delete keeps the trail. */
+  actorUserId: text('actor_user_id').references(() => user.id, { onDelete: 'set null' }),
+  /** Snapshot so attribution survives deactivation or an out-of-band delete. */
+  actorName: text('actor_name'),
+  targetType: text('target_type').$type<StaffActivityTargetType>().notNull(),
+  /** UUID or staff id of the record the action changed. */
+  targetId: text('target_id').notNull(),
+  /** Required reason for a cancellation; optional elsewhere. */
+  reason: text('reason'),
+  occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index('staff_activity_occurred_at_idx').on(t.occurredAt),
+  index('staff_activity_actor_user_id_idx').on(t.actorUserId),
+  index('staff_activity_target_idx').on(t.targetType, t.targetId),
+])

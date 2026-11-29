@@ -19,6 +19,7 @@ export function GuestBookingPage({ reference, token }: { reference: string; toke
   const [confirming, setConfirming] = useState(false)
   const locale = i18n.resolvedLanguage ?? i18n.language
   const isCancelled = booking.status === 'cancelled'
+  const isNoShow = booking.status === 'no_show'
 
   return (
     <main className="mx-auto flex max-w-[760px] flex-col gap-6 px-4 py-8">
@@ -75,8 +76,9 @@ export function GuestBookingPage({ reference, token }: { reference: string; toke
               </time>
             </dd>
           </dl>
-          {booking.kind === 'cinema' && !isCancelled && <p>{t('venuePayment')}</p>}
+          {booking.kind === 'cinema' && !isCancelled && !isNoShow && <p>{t('venuePayment')}</p>}
           {isCancelled && <p role="status">{t('cancelledNote')}</p>}
+          {isNoShow && <p role="status">{t('noShowNote')}</p>}
           <p className="text-muted-foreground">{t('emailNote', { email: booking.customerEmail })}</p>
           <p className="text-muted-foreground">{t('cancellationPolicy')}</p>
           <CancellationPanel

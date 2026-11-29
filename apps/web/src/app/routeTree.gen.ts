@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AdminAuditoriumsRouteImport } from './routes/admin/auditoriums'
 import { Route as AdminFilmsRouteImport } from './routes/admin/films'
 import { Route as ShowtimesShowtimeIdRouteImport } from './routes/showtimes.$showtimeId'
+import { Route as StaffActivityRouteImport } from './routes/staff/activity'
 import { Route as StaffBookingsRouteImport } from './routes/staff/bookings'
 import { Route as GuestBookingsReferenceRouteImport } from './routes/guest/bookings.$reference'
 import { Route as StaffBookingsBookingIdRouteImport } from './routes/staff/bookings_.$bookingId'
@@ -37,6 +38,11 @@ const ShowtimesShowtimeIdRoute = ShowtimesShowtimeIdRouteImport.update({
   path: '/showtimes/$showtimeId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const StaffActivityRoute = StaffActivityRouteImport.update({
+  id: '/staff/activity',
+  path: '/staff/activity',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const StaffBookingsRoute = StaffBookingsRouteImport.update({
   id: '/staff/bookings',
   path: '/staff/bookings',
@@ -58,6 +64,7 @@ export interface FileRoutesByFullPath {
   '/admin/auditoriums': typeof AdminAuditoriumsRoute
   '/admin/films': typeof AdminFilmsRoute
   '/showtimes/$showtimeId': typeof ShowtimesShowtimeIdRoute
+  '/staff/activity': typeof StaffActivityRoute
   '/staff/bookings': typeof StaffBookingsRoute
   '/guest/bookings/$reference': typeof GuestBookingsReferenceRoute
   '/staff/bookings/$bookingId': typeof StaffBookingsBookingIdRoute
@@ -67,6 +74,7 @@ export interface FileRoutesByTo {
   '/admin/auditoriums': typeof AdminAuditoriumsRoute
   '/admin/films': typeof AdminFilmsRoute
   '/showtimes/$showtimeId': typeof ShowtimesShowtimeIdRoute
+  '/staff/activity': typeof StaffActivityRoute
   '/staff/bookings': typeof StaffBookingsRoute
   '/guest/bookings/$reference': typeof GuestBookingsReferenceRoute
   '/staff/bookings/$bookingId': typeof StaffBookingsBookingIdRoute
@@ -77,6 +85,7 @@ export interface FileRoutesById {
   '/admin/auditoriums': typeof AdminAuditoriumsRoute
   '/admin/films': typeof AdminFilmsRoute
   '/showtimes/$showtimeId': typeof ShowtimesShowtimeIdRoute
+  '/staff/activity': typeof StaffActivityRoute
   '/staff/bookings': typeof StaffBookingsRoute
   '/guest/bookings/$reference': typeof GuestBookingsReferenceRoute
   '/staff/bookings_/$bookingId': typeof StaffBookingsBookingIdRoute
@@ -88,6 +97,7 @@ export interface FileRouteTypes {
     | '/admin/auditoriums'
     | '/admin/films'
     | '/showtimes/$showtimeId'
+    | '/staff/activity'
     | '/staff/bookings'
     | '/guest/bookings/$reference'
     | '/staff/bookings/$bookingId'
@@ -97,6 +107,7 @@ export interface FileRouteTypes {
     | '/admin/auditoriums'
     | '/admin/films'
     | '/showtimes/$showtimeId'
+    | '/staff/activity'
     | '/staff/bookings'
     | '/guest/bookings/$reference'
     | '/staff/bookings/$bookingId'
@@ -106,6 +117,7 @@ export interface FileRouteTypes {
     | '/admin/auditoriums'
     | '/admin/films'
     | '/showtimes/$showtimeId'
+    | '/staff/activity'
     | '/staff/bookings'
     | '/guest/bookings/$reference'
     | '/staff/bookings_/$bookingId'
@@ -116,6 +128,7 @@ export interface RootRouteChildren {
   AdminAuditoriumsRoute: typeof AdminAuditoriumsRoute
   AdminFilmsRoute: typeof AdminFilmsRoute
   ShowtimesShowtimeIdRoute: typeof ShowtimesShowtimeIdRoute
+  StaffActivityRoute: typeof StaffActivityRoute
   StaffBookingsRoute: typeof StaffBookingsRoute
   GuestBookingsReferenceRoute: typeof GuestBookingsReferenceRoute
   StaffBookingsBookingIdRoute: typeof StaffBookingsBookingIdRoute
@@ -151,6 +164,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ShowtimesShowtimeIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/staff/activity': {
+      id: '/staff/activity'
+      path: '/staff/activity'
+      fullPath: '/staff/activity'
+      preLoaderRoute: typeof StaffActivityRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/staff/bookings': {
       id: '/staff/bookings'
       path: '/staff/bookings'
@@ -180,6 +200,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminAuditoriumsRoute: AdminAuditoriumsRoute,
   AdminFilmsRoute: AdminFilmsRoute,
   ShowtimesShowtimeIdRoute: ShowtimesShowtimeIdRoute,
+  StaffActivityRoute: StaffActivityRoute,
   StaffBookingsRoute: StaffBookingsRoute,
   GuestBookingsReferenceRoute: GuestBookingsReferenceRoute,
   StaffBookingsBookingIdRoute: StaffBookingsBookingIdRoute,

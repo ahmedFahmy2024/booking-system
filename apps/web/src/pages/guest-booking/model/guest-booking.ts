@@ -53,7 +53,7 @@ const cinemaBookingSchema = z
     unitPricePiastres: z.number().int().positive(),
     totalPiastres: z.number().int().positive(),
     customerEmail: z.email(),
-    status: z.enum(['confirmed', 'cancelled']),
+    status: z.enum(['confirmed', 'cancelled', 'no_show']),
     canCancel: z.boolean(),
   })
   .transform((detail) => ({ kind: 'cinema' as const, ...detail }))
@@ -66,7 +66,7 @@ const legacyBookingSchema = z
     customerEmail: z.email(),
     startsAt: z.iso.datetime(),
     serviceName: z.string().nullable(),
-    status: z.enum(['confirmed', 'cancelled']),
+    status: z.enum(['confirmed', 'cancelled', 'no_show']),
     canCancel: z.boolean(),
   })
   .transform((detail) => ({ kind: 'legacy' as const, ...detail }))

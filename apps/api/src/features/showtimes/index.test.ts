@@ -65,7 +65,16 @@ function chain<T>(result: T): Chain<T> {
     catch: promise.catch.bind(promise),
     finally: promise.finally.bind(promise),
   }
-  for (const method of ['from', 'where', 'orderBy', 'limit', 'set', 'values', 'returning']) {
+  for (const method of [
+    'from',
+    'where',
+    'orderBy',
+    'limit',
+    'set',
+    'values',
+    'returning',
+    'onConflictDoNothing',
+  ]) {
     node[method] = (...args: unknown[]) => {
       ;(calls[method] ??= []).push(args)
       return node
@@ -250,6 +259,13 @@ describe('admin showtime routes — draft creation', () => {
       occupancyEndsAt,
       pricePiastres: 0,
     })
+    expect(inserted.calls.values[1][0]).toMatchObject({
+      action: 'showtime.create',
+      outcome: 'created',
+      targetType: 'showtime',
+      targetId: SHOWTIME_ID,
+      eventKey: `showtime.create:${SHOWTIME_ID}`,
+    })
   })
 
   it('accepts an optional draft price and resolves a winter wall clock at UTC+2', async () => {
@@ -299,7 +315,8 @@ describe('admin showtime routes — draft creation', () => {
 
     const retried = await request('/admin/showtimes', 'POST', createPayload)
     expect(retried.status).toBe(201)
-    expect(mocks.insert).toHaveBeenCalledTimes(1)
+    // One showtime insert plus its audit row; the rejected attempt wrote neither.
+    expect(mocks.insert).toHaveBeenCalledTimes(2)
   })
 
   it('rejects a negative price and a malformed wall clock before any database work', async () => {
@@ -413,6 +430,15 @@ describe('admin showtime routes — publishing', () => {
     const guard = new PgDialect().sqlToQuery(updated.calls.where[0][0] as never)
     expect(guard.sql).toContain('"showtimes"."status"')
     expect(guard.params).toContain('draft')
+    const activity = mocks.insert.mock.results[0].value as Chain<unknown>
+    expect(activity.calls.values[0][0]).toMatchObject({
+      action: 'showtime.publish',
+      outcome: 'published',
+      actorUserId: adminSession.user.id,
+      targetType: 'showtime',
+      targetId: SHOWTIME_ID,
+      eventKey: `showtime.publish:${SHOWTIME_ID}`,
+    })
   })
 
   it('returns 404 for an unknown showtime without writing', async () => {
@@ -490,6 +516,14 @@ describe('admin showtime routes — price changes', () => {
 
     expect(res.status).toBe(200)
     expect(updated.calls.set[0][0]).toEqual({ pricePiastres: 3000 })
+    const activity = mocks.insert.mock.results[0].value as Chain<unknown>
+    expect(activity.calls.values[0][0]).toMatchObject({
+      action: 'showtime.price_change',
+      outcome: 'repriced',
+      targetType: 'showtime',
+      targetId: SHOWTIME_ID,
+      eventKey: `showtime.price_change:${SHOWTIME_ID}:3000`,
+    })
   })
 
   it('rejects a cancelled showtime and an unknown id distinctly', async () => {
@@ -589,6 +623,14 @@ describe('admin showtime routes — cancellation', () => {
     const claimScope = dialect.sqlToQuery(claimDelete.calls.where[0][0] as never)
     expect(claimScope.sql).toContain('"booking_seats"."showtime_id"')
     expect(claimScope.params).toContain(SHOWTIME_ID)
+    const activity = mocks.insert.mock.results[0].value as Chain<unknown>
+    expect(activity.calls.values[0][0]).toMatchObject({
+      action: 'showtime.cancel',
+      outcome: 'cancelled',
+      targetType: 'showtime',
+      targetId: SHOWTIME_ID,
+      reason,
+    })
   })
 
   it('reports the stored outcome byte-identically when the reason changes on retry', async () => {

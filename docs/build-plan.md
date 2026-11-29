@@ -94,6 +94,7 @@ D1–D8 were approved on 2026-11-22. Use them with the launch, booking, and oper
 - Use the home page for films and upcoming showtimes, a showtime page for seat selection and checkout, and a guest booking page for retrieval and cancellation. Keep checkout on one page and show a confirmation screen with the reference and venue payment instructions. Show clear empty, sold-out, closed, and failed-request states.
 - Build paginated staff booking search and filters by reference, film, showtime, and status. Default to upcoming showtimes. Record staff actions that change a booking, delivery, staff access, or showtime with actor, time, and outcome.
 - Use 90 days after showtime as the configurable guest contact retention default. Remove guest email and related link credentials after it expires while keeping non-contact booking history and operational audit records. Confirm the production retention setting with the venue owner before launch.
+- B6.3 implementation note: a durable `staff_activity` table records significant staff changes to bookings, showtimes (including draft creation), staff access and delivery with a fixed action/outcome vocabulary, the acting staff id and a name snapshot, a timezone-aware instant, and an optional reason. A stable event key plus compare-and-swap on the resulting state makes replays idempotent, and replay paths re-append the event so a transient append failure can be repaired by retry. Both staff roles may read the log (`requireStaff`) because it holds no guest credential or contact detail; there is no client write route. Film and auditorium catalogue edits and B7 delivery results are recorded as follow-ups.
 
 ### D8 — Release and execution defaults
 
@@ -176,8 +177,8 @@ Applies [D2](#d2--guest-link-and-checkout-access) and [D5](#d5--cancellation-att
 Applies [D5](#d5--cancellation-attendance-and-venue-payments) and [D7](#d7--web-behavior-and-records).
 
 - [x] **B6.1** Build the paginated staff booking list and detail view, with search by reference, filters by film, showtime and status, and an occupancy view. Default to upcoming showtimes. Verified 2026-11-27; evidence in `docs/progress-tracker.md#b61--staff-booking-list-detail-and-occupancy-2026-11-27`.
-- [ ] **B6.2** Record arrivals and at-venue payments independently with timestamps and staff attribution. From showtime start, let staff mark unattended confirmed bookings as no-shows.
-- [ ] **B6.3** Record significant staff actions, including actor, time, and outcome. Verify staff workflows and role restrictions through the staff UI and API.
+- [x] **B6.2** Record arrivals and at-venue payments independently with timestamps and staff attribution. From showtime start, let staff mark unattended confirmed bookings as no-shows. Verified 2026-11-27; evidence in `docs/progress-tracker.md#b62--staff-arrivals-payments-and-no-shows-2026-11-27`.
+- [x] **B6.3** Record significant staff actions, including actor, time, and outcome. Verify staff workflows and role restrictions through the staff UI and API. Verified 2026-11-29; evidence in `docs/progress-tracker.md#b63--staff-activity-log-2026-11-29`.
 
 ### B7 — Communication
 

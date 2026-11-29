@@ -132,4 +132,17 @@ describe('GuestBookingPage', () => {
     expect(screen.queryByText('ادفع المبلغ في المقر عند حضورك العرض.')).toBeNull()
     expect(document.body.textContent).not.toContain(token)
   })
+
+  it('shows the no-show state without a cancel action or venue-payment prompt', () => {
+    mocks.useGuestBooking.mockReturnValue({
+      booking: { ...cinemaBooking, status: 'no_show', canCancel: false },
+    })
+
+    render(<GuestBookingPage reference={cinemaBooking.reference} token={token} />)
+
+    expect(screen.getByText(/سُجّل عدم حضورك/)).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'إلغاء الحجز' })).toBeNull()
+    expect(screen.queryByText('ادفع المبلغ في المقر عند حضورك العرض.')).toBeNull()
+    expect(document.body.textContent).not.toContain(token)
+  })
 })

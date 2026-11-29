@@ -7,6 +7,7 @@ import {
   isGuestCancellationClosed,
   isSeatAvailable,
   isShowtimeCancellationClosed,
+  isShowtimeStarted,
   isStaffCancellationClosed,
   occupancyOf,
   schedulesOverlap,
@@ -123,6 +124,12 @@ describe('booking window and seat availability', () => {
     expect(isShowtimeCancellationClosed(startsAt, new Date(startsAt.getTime() - 1))).toBe(false)
     expect(isShowtimeCancellationClosed(startsAt, startsAt)).toBe(true)
     expect(isShowtimeCancellationClosed(startsAt, new Date(startsAt.getTime() + 1))).toBe(true)
+  })
+
+  it('allows a no-show from the exact showtime start, not a millisecond before', () => {
+    expect(isShowtimeStarted(startsAt, new Date(startsAt.getTime() - 1))).toBe(false)
+    expect(isShowtimeStarted(startsAt, startsAt)).toBe(true)
+    expect(isShowtimeStarted(startsAt, new Date(startsAt.getTime() + 1))).toBe(true)
   })
 
   it('derives availability from the out-of-service flag and the claim set', () => {

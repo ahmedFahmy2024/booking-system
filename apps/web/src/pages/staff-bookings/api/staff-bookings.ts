@@ -1,9 +1,12 @@
 import { request } from '@/shared/api'
 import {
+  staffArrivalResponseSchema,
   staffBookingDetailSchema,
   staffBookingListSchema,
   staffFiltersSchema,
+  staffNoShowResponseSchema,
   staffOccupancySchema,
+  staffPaymentResponseSchema,
   staffBookingsQueryString,
   type StaffBookingsSearch,
 } from '../model/staff-bookings'
@@ -28,5 +31,24 @@ export function getStaffBooking(id: string) {
 export function getStaffOccupancy(showtimeId: string) {
   return request(`/staff/showtimes/${encodeURIComponent(showtimeId)}/occupancy`).then((body) =>
     staffOccupancySchema.parse(body),
+  )
+}
+
+/** B6.2 writes: the session cookie authenticates; no guest credential is involved. */
+export function recordStaffArrival(id: string) {
+  return request(`/staff/bookings/${encodeURIComponent(id)}/arrival`, { method: 'POST' }).then(
+    (body) => staffArrivalResponseSchema.parse(body),
+  )
+}
+
+export function recordStaffPayment(id: string) {
+  return request(`/staff/bookings/${encodeURIComponent(id)}/payment`, { method: 'POST' }).then(
+    (body) => staffPaymentResponseSchema.parse(body),
+  )
+}
+
+export function recordStaffNoShow(id: string) {
+  return request(`/staff/bookings/${encodeURIComponent(id)}/no-show`, { method: 'POST' }).then(
+    (body) => staffNoShowResponseSchema.parse(body),
   )
 }

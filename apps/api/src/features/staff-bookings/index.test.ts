@@ -234,6 +234,12 @@ describe('B6.1 staff booking reads', () => {
             unitPricePiastres: 2500,
             totalPiastres: 5000,
             cancelledAt: null,
+            arrivedAt: null,
+            arrivedByUserId: null,
+            paidAt: null,
+            paidByUserId: null,
+            noShowAt: null,
+            noShowByUserId: null,
           },
           {
             id: '77777777-7777-4777-8777-777777777778',
@@ -249,6 +255,12 @@ describe('B6.1 staff booking reads', () => {
             unitPricePiastres: null,
             totalPiastres: null,
             cancelledAt: null,
+            arrivedAt: null,
+            arrivedByUserId: null,
+            paidAt: null,
+            paidByUserId: null,
+            noShowAt: null,
+            noShowByUserId: null,
           },
         ],
         total: 2,
@@ -329,6 +341,12 @@ describe('B6.1 staff booking reads', () => {
         cancelledAt: '2026-11-27T11:00:00.000Z',
         cancelledByUserId: 'admin-1',
         cancellationReason: 'Guest request',
+        arrivedAt: null,
+        arrivedByUserId: null,
+        paidAt: null,
+        paidByUserId: null,
+        noShowAt: null,
+        noShowByUserId: null,
         guestLinkSent: true,
         guestLinkExpiresAt: '2026-12-08T16:00:00.000Z',
         filmTitle: 'فيلم الاختبار',
@@ -386,10 +404,12 @@ describe('B6.1 staff booking reads', () => {
         availableSeats: 1,
         occupancyPercent: 50,
       })
-      // A cancelled booking's orphan claim must not be counted as booked.
+      // A cancelled booking's orphan claim must not be counted as booked, but
+      // a no-show keeps its claim after the showtime starts (D5/B6.2).
       const claimSql = compiledSql(claims, 'where')
       expect(claimSql.sql).toContain('"status"')
       expect(claimSql.params).toContain('confirmed')
+      expect(claimSql.params).toContain('no_show')
     })
 
     it('keeps a cancelled showtime readable but refuses a draft without a snapshot', async () => {

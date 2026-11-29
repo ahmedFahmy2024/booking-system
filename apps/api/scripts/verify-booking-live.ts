@@ -10,8 +10,9 @@ import { bookingCutoffAt, isBookingClosed } from '../src/features/showtimes/sche
  * B4.6 live rehearsal on the isolated database. Drives the real confirmation
  * route with real Neon writes: competing seat claims, a multi-seat conflict,
  * the booking cutoff, concurrent idempotency replay and the price window.
- * B5.3 adds the staff cancellation path and B5.4 the admin showtime
- * cancellation path (including the confirmation race) against the same data.
+ * B5.3 adds the staff cancellation path, B5.4 the admin showtime
+ * cancellation path (including the confirmation race), and B6.2 the staff
+ * arrival, venue-payment and no-show writes against the same data.
  * The fixture uses fixed IDs, is removed before and after the run, and never
  * touches prototype rows, credentials or production data. Run with
  * `npm run verify:booking-live`, which loads `.env.test` first; the staff
@@ -50,6 +51,9 @@ const showtime = {
   adminCancelRace: 'd2d2d2d2-d2d2-4d2d-8d2d-d2d2d2d2d2d2',
   adminCancelPast: 'd3d3d3d3-d3d3-4d3d-8d3d-d3d3d3d3d3d3',
   adminCancelAdmins: 'd5d5d5d5-d5d5-4d5d-8d5d-d5d5d5d5d5d5',
+  // B6.2: an upcoming showtime for arrival/payment and a started one for no-show.
+  attendance: 'e6e6e6e6-e6e6-4e6e-8e6e-e6e6e6e6e6e6',
+  attendancePast: 'e7e7e7e7-e7e7-4e7e-8e7e-e7e7e7e7e7e7',
 } as const
 const seats = {
   a1: 'aaaa0000-0000-4000-8000-000000000001',
@@ -92,6 +96,14 @@ function snapshot(auditoriumId: string, auditoriumName: string) {
 
 async function cleanup() {
   for (const id of showtimeIds) {
+    // B6.3: remove audit rows for this fixture too, so repeated runs start clean.
+    await sql`
+      DELETE FROM staff_activity
+      WHERE target_id = ${id}
+        OR target_id IN (SELECT id::text FROM bookings WHERE showtime_id = ${id})
+    `
+  }
+  for (const id of showtimeIds) {
     await sql`DELETE FROM booking_seats WHERE showtime_id = ${id}`
   }
   for (const id of showtimeIds) {
@@ -122,6 +134,8 @@ const startsAt = {
   [showtime.adminCancelRace]: minutesFromNow(720),
   [showtime.adminCancelPast]: minutesFromNow(-300),
   [showtime.adminCancelAdmins]: minutesFromNow(1440),
+  [showtime.attendance]: minutesFromNow(1440),
+  [showtime.attendancePast]: minutesFromNow(-300),
 } as Record<string, string>
 
 async function seed() {
@@ -145,7 +159,10 @@ async function seed() {
     const start = new Date(startsAt[id])
     const endsAt = new Date(start.getTime() + 135 * 60_000).toISOString()
     const targetAuditorium =
-      id === showtime.cancelClosed || id === showtime.staffPast
+      id === showtime.cancelClosed ||
+      id === showtime.staffPast ||
+      id === showtime.attendance ||
+      id === showtime.attendancePast
         ? auditoriumC
         : id === showtime.main ||
             id === showtime.race ||
@@ -309,6 +326,18 @@ async function staffRead(path: string, cookie?: string) {
     headers: {
       Origin: 'http://localhost:3000',
       'x-forwarded-for': '203.0.113.45',
+      ...(cookie ? { Cookie: cookie } : {}),
+    },
+  })
+}
+
+async function staffWrite(action: string, id: string, cookie?: string, ip = '203.0.113.46') {
+  return app.request(`/staff/bookings/${encodeURIComponent(id)}/${action}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: 'http://localhost:3000',
+      'x-forwarded-for': ip,
       ...(cookie ? { Cookie: cookie } : {}),
     },
   })
@@ -929,6 +958,217 @@ try {
     raceClaimsAfter: Number(raceClaims.claims),
   }
 
+  // B6.2: arrival and venue payment are independent, attributed writes; a
+  // no-show is only accepted from the showtime start for an unattended booking.
+  const attendanceEmail = 'b62-attendance@example.com'
+  const attendanceBooking = await confirm(
+    {
+      showtimeId: showtime.attendance,
+      seatIds: [seats.c1],
+      customerEmail: attendanceEmail,
+      quotedUnitPricePiastres: 2500,
+    },
+    randomUUID(),
+    '203.0.113.60',
+  )
+  assert.equal(attendanceBooking.status, 201, JSON.stringify(attendanceBooking.body))
+  const attendanceId = String(attendanceBooking.body.id)
+  const attendanceReference = String(attendanceBooking.body.reference)
+
+  // A confirmed booking whose showtime has not started cannot be marked
+  // no-show yet, even though no arrival has been recorded.
+  const futureNoShow = await staffWrite('no-show', attendanceId, cookie)
+  assert.equal(futureNoShow.status, 409, await futureNoShow.clone().text())
+  assert.deepEqual(await futureNoShow.json(), { error: 'showtime_not_started' })
+
+  const anonymousArrival = await staffWrite('arrival', attendanceId)
+  assert.equal(anonymousArrival.status, 401)
+  assert.deepEqual(await anonymousArrival.json(), { error: 'authentication_required' })
+
+  const arrival = await staffWrite('arrival', attendanceId, cookie)
+  assert.equal(arrival.status, 200, await arrival.clone().text())
+  const arrivalBody = (await arrival.json()) as Record<string, unknown>
+  const [arrivalRow] = await sql`
+    SELECT arrived_at, arrived_by_user_id, paid_at, status FROM bookings WHERE id = ${attendanceId}
+  `
+  assert.equal(arrivalRow.arrived_by_user_id, actorId)
+  assert.equal(arrivalRow.paid_at, null)
+  assert.equal(arrivalRow.status, 'confirmed')
+  assert.deepEqual(arrivalBody, {
+    id: attendanceId,
+    reference: attendanceReference,
+    arrivedAt: new Date(arrivalRow.arrived_at).toISOString(),
+    arrivedByUserId: actorId,
+  })
+  assert.equal(Object.keys(arrivalBody).length, 4, 'the arrival response has extra fields')
+
+  const { cookie: opsCookieB62, actorId: opsActorB62 } = await ensureOperationsStaff()
+  const arrivalReplay = await staffWrite('arrival', attendanceId, opsCookieB62, '203.0.113.61')
+  assert.equal(arrivalReplay.status, 200)
+  const arrivalReplayBody = await arrivalReplay.json()
+  assert.deepEqual(arrivalReplayBody, arrivalBody)
+  const [afterArrivalReplay] = await sql`
+    SELECT arrived_at, arrived_by_user_id FROM bookings WHERE id = ${attendanceId}
+  `
+  assert.equal(
+    new Date(afterArrivalReplay.arrived_at).getTime(),
+    new Date(arrivalRow.arrived_at).getTime(),
+  )
+  assert.equal(afterArrivalReplay.arrived_by_user_id, actorId)
+
+  const payment = await staffWrite('payment', attendanceId, opsCookieB62)
+  assert.equal(payment.status, 200, await payment.clone().text())
+  const paymentBody = (await payment.json()) as Record<string, unknown>
+  const [paymentRow] = await sql`
+    SELECT paid_at, paid_by_user_id, arrived_at FROM bookings WHERE id = ${attendanceId}
+  `
+  assert.equal(paymentRow.paid_by_user_id, opsActorB62)
+  assert.equal(new Date(paymentRow.arrived_at).getTime(), new Date(arrivalRow.arrived_at).getTime())
+  assert.deepEqual(paymentBody, {
+    id: attendanceId,
+    reference: attendanceReference,
+    paidAt: new Date(paymentRow.paid_at).toISOString(),
+    paidByUserId: opsActorB62,
+  })
+  assert.equal(Object.keys(paymentBody).length, 4, 'the payment response has extra fields')
+  const paymentReplay = await staffWrite('payment', attendanceId, cookie)
+  assert.deepEqual(await paymentReplay.json(), paymentBody)
+
+  // A booking on a showtime that has already started can be marked no-show
+  // only while it has no arrival. The fixture is inserted directly because
+  // online checkout is closed before the start.
+  const noShowId = 'e8e8e8e8-e8e8-4e8e-8e8e-e8e8e8e8e8e8'
+  const noShowReference = `bkg_${'f'.repeat(32)}`
+  const noShowStart = startsAt[showtime.attendancePast]
+  await sql`
+    INSERT INTO bookings
+      (id, customer_name, customer_email, starts_at, reference, showtime_id, idempotency_response)
+    VALUES (
+      ${noShowId}, 'b62-noshow@example.com', 'b62-noshow@example.com', ${noShowStart},
+      ${noShowReference}, ${showtime.attendancePast},
+      ${JSON.stringify({
+        id: noShowId,
+        reference: noShowReference,
+        showtimeId: showtime.attendancePast,
+        filmTitle: 'فيلم التحقق الحي',
+        startsAt: noShowStart,
+        auditoriumName: 'B4.6 Screen C',
+        seatLabels: ['C1'],
+        seatIds: [seats.c1],
+        unitPricePiastres: 2500,
+        totalPiastres: 2500,
+      })}::jsonb
+    )
+  `
+  // A real claim must survive the no-show and stay booked in occupancy.
+  await sql`
+    INSERT INTO booking_seats (booking_id, showtime_id, seat_id)
+    VALUES (${noShowId}, ${showtime.attendancePast}, ${seats.c1})
+  `
+  const noShow = await staffWrite('no-show', noShowId, cookie)
+  assert.equal(noShow.status, 200, await noShow.clone().text())
+  const noShowBody = (await noShow.json()) as Record<string, unknown>
+  const [noShowRow] = await sql`
+    SELECT status, no_show_at, no_show_by_user_id FROM bookings WHERE id = ${noShowId}
+  `
+  assert.equal(noShowRow.status, 'no_show')
+  assert.equal(noShowRow.no_show_by_user_id, actorId)
+  assert.deepEqual(noShowBody, {
+    id: noShowId,
+    reference: noShowReference,
+    status: 'no_show',
+    noShowAt: new Date(noShowRow.no_show_at).toISOString(),
+    noShowByUserId: actorId,
+  })
+  assert.equal(Object.keys(noShowBody).length, 5, 'the no-show response has extra fields')
+  const [claimsAfterNoShow] = await sql`
+    SELECT count(*)::int AS claims FROM booking_seats WHERE booking_id = ${noShowId}
+  `
+  assert.equal(Number(claimsAfterNoShow.claims), 1, 'the no-show released its claim')
+  const occupancyAfterNoShow = await staffRead(
+    `/staff/showtimes/${showtime.attendancePast}/occupancy`,
+    cookie,
+  )
+  assert.equal(occupancyAfterNoShow.status, 200)
+  const occupancyBody = (await occupancyAfterNoShow.json()) as { bookedSeats: number }
+  assert.equal(occupancyBody.bookedSeats, 1, 'a no-show seat was reported as available')
+  const noShowReplay = await staffWrite('no-show', noShowId, opsCookieB62)
+  const noShowReplayBody = await noShowReplay.json()
+  assert.deepEqual(noShowReplayBody, noShowBody)
+  const arrivedNoShow = await staffWrite('arrival', noShowId, cookie)
+  assert.equal(arrivedNoShow.status, 409)
+  assert.deepEqual(await arrivedNoShow.json(), { error: 'booking_no_show' })
+
+  // An arrival wins a race against a no-show; the loser reports the stored
+  // arrival instead of overwriting it.
+  const raceB62Id = 'e9e9e9e9-e9e9-4e9e-8e9e-e9e9e9e9e9e9'
+  const raceB62Reference = `bkg_${'a'.repeat(32)}`
+  await sql`
+    INSERT INTO bookings
+      (id, customer_name, customer_email, starts_at, reference, showtime_id, idempotency_response)
+    VALUES (
+      ${raceB62Id}, 'b62-race@example.com', 'b62-race@example.com', ${noShowStart},
+      ${raceB62Reference}, ${showtime.attendancePast},
+      ${JSON.stringify({
+        id: raceB62Id,
+        reference: raceB62Reference,
+        showtimeId: showtime.attendancePast,
+        filmTitle: 'فيلم التحقق الحي',
+        startsAt: noShowStart,
+        auditoriumName: 'B4.6 Screen C',
+        seatLabels: ['C1'],
+        seatIds: [seats.c1],
+        unitPricePiastres: 2500,
+        totalPiastres: 2500,
+      })}::jsonb
+    )
+  `
+  const [raceArrival, raceNoShow] = await Promise.all([
+    staffWrite('arrival', raceB62Id, cookie, '203.0.113.62'),
+    staffWrite('no-show', raceB62Id, opsCookieB62, '203.0.113.63'),
+  ])
+  // Either write can win; the loser must report the winner's stored outcome.
+  assert.deepEqual([raceArrival.status, raceNoShow.status].sort(), [200, 409])
+  const arrivalWon = raceArrival.status === 200
+  assert.deepEqual(
+    await (arrivalWon ? raceNoShow : raceArrival).json(),
+    { error: arrivalWon ? 'booking_already_arrived' : 'booking_no_show' },
+  )
+  const [raceB62Row] = await sql`
+    SELECT status, arrived_by_user_id, no_show_by_user_id FROM bookings WHERE id = ${raceB62Id}
+  `
+  assert.equal(raceB62Row.status, arrivalWon ? 'confirmed' : 'no_show')
+  assert.equal(
+    arrivalWon ? raceB62Row.arrived_by_user_id : raceB62Row.no_show_by_user_id,
+    arrivalWon ? actorId : opsActorB62,
+    'the losing staff member overwrote the winner',
+  )
+
+  results.staffAttendance = {
+    anonymousArrivalStatus: anonymousArrival.status,
+    arrivalStatus: arrival.status,
+    arrivalStoredActor: arrivalRow.arrived_by_user_id === actorId,
+    arrivalResponseMatchesStoredRow: true,
+    arrivalFieldCount: Object.keys(arrivalBody).length,
+    arrivalReplayIdentical: JSON.stringify(arrivalReplayBody) === JSON.stringify(arrivalBody),
+    paymentStatus: payment.status,
+    paymentStoredActor: paymentRow.paid_by_user_id === opsActorB62,
+    paymentIndependentOfArrival: new Date(paymentRow.arrived_at).getTime() === new Date(arrivalRow.arrived_at).getTime(),
+    paymentFieldCount: Object.keys(paymentBody).length,
+    futureNoShowStatus: futureNoShow.status,
+    noShowStatus: noShow.status,
+    noShowStoredStatus: noShowRow.status,
+    noShowStoredActor: noShowRow.no_show_by_user_id === actorId,
+    noShowFieldCount: Object.keys(noShowBody).length,
+    claimsAfterNoShow: Number(claimsAfterNoShow.claims),
+    occupancyBookedAfterNoShow: occupancyBody.bookedSeats,
+    noShowReplayIdentical: JSON.stringify(noShowReplayBody) === JSON.stringify(noShowBody),
+    noShowAfterArrivalStatus: arrivedNoShow.status,
+    raceStatuses: [raceArrival.status, raceNoShow.status],
+    raceStoredStatus: raceB62Row.status,
+    raceStoredActor: arrivalWon ? raceB62Row.arrived_by_user_id : raceB62Row.no_show_by_user_id,
+  }
+
   // B5.4: an admin cancels an upcoming showtime with a reason. The status
   // change, the cancellation of every active booking and the release of every
   // claim happen in one Neon transaction; booking history is never deleted.
@@ -1153,6 +1393,103 @@ try {
     raceCancelStatus: raceCancel.status,
     raceActiveBookings: Number(activeForCancelled.n),
   }
+
+  // B6.3: each successful significant staff write leaves one attributed audit
+  // row, replays leave none, and the read route exposes only the fixed
+  // credential-free projection. All assertions are scoped to fixture ids so
+  // repeated runs never depend on rows left by an earlier rehearsal.
+  const anonymousActivity = await staffRead('/staff/activity')
+  assert.equal(anonymousActivity.status, 401)
+
+  const [cancelActivity] = await sql`
+    SELECT action, outcome, actor_user_id, actor_name, target_type, target_id, reason, occurred_at
+    FROM staff_activity WHERE action = 'booking.cancel' AND target_id = ${staffBookingId}
+  `
+  assert.ok(cancelActivity, 'the staff cancellation was not recorded')
+  assert.equal(cancelActivity.outcome, 'cancelled')
+  assert.equal(cancelActivity.actor_user_id, actorId)
+  assert.ok(cancelActivity.actor_name, 'the actor name snapshot is missing')
+  assert.equal(cancelActivity.reason, staffReason)
+  assert.equal(cancelActivity.target_type, 'booking')
+  assert.ok(cancelActivity.occurred_at)
+
+  const [cancelRowCount] = await sql`
+    SELECT count(*)::int AS n FROM staff_activity
+    WHERE action = 'booking.cancel' AND target_id = ${staffBookingId}
+  `
+  assert.equal(Number(cancelRowCount.n), 1, 'a replay wrote a second audit row')
+
+  const [showtimeActivity] = await sql`
+    SELECT action, outcome, actor_user_id, reason, target_type
+    FROM staff_activity WHERE action = 'showtime.cancel' AND target_id = ${showtime.adminCancel}
+  `
+  assert.ok(showtimeActivity, 'the showtime cancellation was not recorded')
+  assert.equal(showtimeActivity.reason, adminReason)
+  assert.equal(showtimeActivity.actor_user_id, actorId)
+  assert.equal(showtimeActivity.target_type, 'showtime')
+
+  for (const [action, target, expectedActor] of [
+    ['booking.arrival', attendanceId, actorId],
+    // The live payment is deliberately made by the operations account.
+    ['booking.payment', attendanceId, opsActorB62],
+    ['booking.no_show', noShowId, actorId],
+  ] as const) {
+    const [activity] = await sql`
+      SELECT actor_user_id, outcome, target_type FROM staff_activity
+      WHERE action = ${action} AND target_id = ${target}
+    `
+    assert.ok(activity, `${action} was not recorded`)
+    assert.equal(activity.actor_user_id, expectedActor)
+    assert.equal(activity.target_type, 'booking')
+  }
+
+  const activityRead = await staffRead('/staff/activity?action=booking.cancel&pageSize=100', cookie)
+  assert.equal(activityRead.status, 200)
+  const activityBody = (await activityRead.json()) as {
+    items: Record<string, unknown>[]
+    total: number
+    page: number
+    pageSize: number
+    pageCount: number
+  }
+  assert.ok(activityBody.items.length >= 1)
+  assert.deepEqual(
+    Object.keys(activityBody.items[0]).sort(),
+    [
+      'action',
+      'actorName',
+      'actorUserId',
+      'id',
+      'occurredAt',
+      'outcome',
+      'reason',
+      'targetId',
+      'targetType',
+    ].sort(),
+  )
+  const activityText = JSON.stringify(activityBody)
+  assert.ok(!activityText.includes('guestLink'))
+  assert.ok(!activityText.includes('customerEmail'))
+  assert.ok(!activityText.includes('eventKey'))
+
+  const invalidActivityFilter = await staffRead('/staff/activity?action=booking.delete', cookie)
+  assert.equal(invalidActivityFilter.status, 400)
+
+  results.staffActivity = {
+    anonymousStatus: anonymousActivity.status,
+    cancellationRecorded: Boolean(cancelActivity),
+    cancellationActorMatchesStaff: cancelActivity.actor_user_id === actorId,
+    cancellationActorNameSnapshot: Boolean(cancelActivity.actor_name),
+    cancellationReason: cancelActivity.reason,
+    cancellationRowsAfterReplay: Number(cancelRowCount.n),
+    showtimeCancellationRecorded: Boolean(showtimeActivity),
+    showtimeCancellationActorMatchesAdmin: showtimeActivity.actor_user_id === actorId,
+    attendanceActionsRecorded: true,
+    readStatus: activityRead.status,
+    readProjectionFields: Object.keys(activityBody.items[0]).length,
+    readHasNoCredentialOrContact: !activityText.includes('guestLink') && !activityText.includes('customerEmail'),
+    invalidFilterStatus: invalidActivityFilter.status,
+  }
 } finally {
   await cleanup()
   clearCapturedMessages()
@@ -1165,16 +1502,23 @@ const prototypeAfter = await sql`
 `
 assert.deepEqual(prototypeAfter, prototypeBefore, 'prototype rows changed during the rehearsal')
 
-// B5.3 migration 0010 and B5.4 migrations 0011/0012 must exist on the isolated
-// database before the cancellation writes above can be trusted. No credential
-// is printed here either.
+// B5.3 migration 0010, B5.4 migrations 0011/0012, B6.2 migration 0013 and
+// B6.3 migration 0014 must exist on the isolated database before the writes
+// above can be trusted. No credential is printed here either.
 const migrationColumns = await sql`
   SELECT table_name, column_name FROM information_schema.columns
   WHERE
-    (table_name = 'bookings' AND column_name IN ('cancelled_by_user_id', 'cancellation_reason'))
+    (table_name = 'bookings' AND column_name IN (
+      'cancelled_by_user_id', 'cancellation_reason',
+      'arrived_at', 'arrived_by_user_id', 'paid_at', 'paid_by_user_id',
+      'no_show_at', 'no_show_by_user_id'
+    ))
     OR (table_name = 'showtimes' AND column_name IN ('cancelled_at', 'cancelled_by_user_id', 'cancellation_reason'))
+    OR (table_name = 'staff_activity' AND column_name IN (
+      'event_key', 'actor_user_id', 'actor_name', 'occurred_at'
+    ))
 `
-assert.equal(migrationColumns.length, 5, 'cancellation columns from 0010/0011 are missing')
+assert.equal(migrationColumns.length, 15, 'cancellation/attendance/activity columns from 0010/0011/0013/0014 are missing')
 const triggers = await sql`
   SELECT trigger_name FROM information_schema.triggers
   WHERE event_object_table = 'bookings' AND trigger_name = 'bookings_require_published_showtime'

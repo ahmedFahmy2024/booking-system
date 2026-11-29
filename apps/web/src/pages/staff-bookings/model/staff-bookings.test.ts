@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { ApiRequestError } from '@/shared/api'
 import {
+  staffArrivalResponseSchema,
+  staffAttendanceErrorKey,
   staffBookingDetailSchema,
   staffBookingErrorKey,
   staffBookingListSchema,
   staffBookingsQueryString,
   staffBookingsSearchSchema,
   staffFiltersSchema,
+  staffNoShowResponseSchema,
   staffOccupancySchema,
+  staffPaymentResponseSchema,
 } from './staff-bookings'
 
 const BOOKING_ID = '77777777-7777-4777-8777-777777777777'
@@ -30,6 +34,12 @@ const listBody = {
       unitPricePiastres: 2500,
       totalPiastres: 5000,
       cancelledAt: null,
+      arrivedAt: null,
+      arrivedByUserId: null,
+      paidAt: null,
+      paidByUserId: null,
+      noShowAt: null,
+      noShowByUserId: null,
     },
   ],
   total: 1,
@@ -47,6 +57,12 @@ const detailCommon = {
   cancelledAt: '2026-11-27T11:00:00.000Z',
   cancelledByUserId: 'admin-1',
   cancellationReason: 'Guest request',
+  arrivedAt: null,
+  arrivedByUserId: null,
+  paidAt: null,
+  paidByUserId: null,
+  noShowAt: null,
+  noShowByUserId: null,
   guestLinkSent: true,
   guestLinkExpiresAt: '2026-12-08T16:00:00.000Z',
   showtimeId: SHOWTIME_ID,
@@ -137,5 +153,43 @@ describe('staff bookings boundary model', () => {
     expect(staffBookingErrorKey(new ApiRequestError('x', 404, 'booking_not_found', {}), 'detailLoadError')).toBe('bookingNotFound')
     expect(staffBookingErrorKey(new ApiRequestError('x', 409, 'showtime_not_ready', {}), 'detailLoadError')).toBe('showtimeNotReady')
     expect(staffBookingErrorKey(new Error('boom'), 'loadError')).toBe('loadError')
+  })
+
+  it('parses the fixed attendance write responses', () => {
+    expect(
+      staffArrivalResponseSchema.parse({
+        id: BOOKING_ID,
+        reference: 'bkg_1',
+        arrivedAt: '2026-12-01T16:00:00.000Z',
+        arrivedByUserId: 'ops-1',
+      }).arrivedByUserId,
+    ).toBe('ops-1')
+    expect(
+      staffPaymentResponseSchema.parse({
+        id: BOOKING_ID,
+        reference: 'bkg_1',
+        paidAt: '2026-12-01T16:00:00.000Z',
+        paidByUserId: 'admin-1',
+      }).paidByUserId,
+    ).toBe('admin-1')
+    expect(
+      staffNoShowResponseSchema.parse({
+        id: BOOKING_ID,
+        reference: 'bkg_1',
+        status: 'no_show',
+        noShowAt: '2026-12-01T16:00:00.000Z',
+        noShowByUserId: 'ops-1',
+      }).status,
+    ).toBe('no_show')
+    expect(() => staffArrivalResponseSchema.parse({ ...listBody.items[0] })).toThrow()
+  })
+
+  it('maps attendance conflict codes and defaults unknown failures', () => {
+    expect(staffAttendanceErrorKey(new ApiRequestError('x', 409, 'booking_already_arrived', {}))).toBe('bookingAlreadyArrived')
+    expect(staffAttendanceErrorKey(new ApiRequestError('x', 409, 'showtime_not_started', {}))).toBe('showtimeNotStarted')
+    expect(staffAttendanceErrorKey(new ApiRequestError('x', 409, 'booking_no_show', {}))).toBe('bookingNoShow')
+    expect(staffAttendanceErrorKey(new ApiRequestError('x', 409, 'booking_not_confirmed', {}))).toBe('bookingNotConfirmed')
+    expect(staffAttendanceErrorKey(new ApiRequestError('x', 409, 'booking_not_payable', {}))).toBe('bookingNotPayable')
+    expect(staffAttendanceErrorKey(new Error('boom'))).toBe('attendanceFailed')
   })
 })

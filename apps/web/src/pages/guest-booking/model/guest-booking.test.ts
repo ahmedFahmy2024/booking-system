@@ -43,6 +43,12 @@ describe('guest booking boundary schemas', () => {
     expect(guestBookingDetailSchema.parse(legacy)).toMatchObject({ kind: 'legacy', customerName: 'Ahmed' })
   })
 
+  it('accepts a no-show status so a guest link opened after start still renders', () => {
+    expect(
+      guestBookingDetailSchema.parse({ ...cinema, status: 'no_show', canCancel: false }),
+    ).toMatchObject({ kind: 'cinema', status: 'no_show', canCancel: false })
+  })
+
   it('strips unexpected keys and refuses a malformed success body', () => {
     const parsed = guestBookingDetailSchema.parse({ ...cinema, internal_only: 'must-not-render' })
     expect(parsed).not.toHaveProperty('internal_only')

@@ -20,6 +20,12 @@ const item = (id: string, reference: string) => ({
   unitPricePiastres: 2500,
   totalPiastres: 5000,
   cancelledAt: null,
+  arrivedAt: null,
+  arrivedByUserId: null,
+  paidAt: null,
+  paidByUserId: null,
+  noShowAt: null,
+  noShowByUserId: null,
 })
 
 const filters = {
@@ -44,6 +50,12 @@ const detail = {
   cancelledAt: null,
   cancelledByUserId: null,
   cancellationReason: null,
+  arrivedAt: null,
+  arrivedByUserId: null,
+  paidAt: null,
+  paidByUserId: null,
+  noShowAt: null,
+  noShowByUserId: null,
   guestLinkSent: true,
   guestLinkExpiresAt: '2026-12-08T16:00:00.000Z',
   showtimeId: SHOWTIME_ID,
@@ -219,4 +231,91 @@ test('shows a localized not-found state and recovers on retry', async ({ page })
   await alert.getByRole('button', { name: 'Retry' }).click()
   await expect(page.getByRole('heading', { name: 'Booking details', level: 1 })).toBeVisible()
   await expect(alert).toHaveCount(0)
+})
+
+/** B6.2: mutable detail plus write stubs; the invalidation refetch sees committed state. */
+async function stubAttendance(page: Page, noShowStatus: number = 200) {
+  await stubList(page)
+  let currentDetail: Record<string, unknown> = { ...detail }
+  const writes: string[] = []
+  await page.route('**/api/staff/bookings/*', (route) => {
+    const url = route.request().url()
+    if (url.includes('/filters') || /\/(arrival|payment|no-show)$/.test(url)) return route.fallback()
+    return route.fulfill({ json: currentDetail })
+  })
+  const action = (name: string, patch: Record<string, unknown>, status = 200) =>
+    page.route(`**/api/staff/bookings/*/${name}`, async (route) => {
+      writes.push(`${route.request().method()} ${name}`)
+      if (status === 200) currentDetail = { ...currentDetail, ...patch }
+      await route.fulfill({
+        status,
+        json:
+          status === 200
+            ? { id: BOOKING_ID, reference: 'bkg_1', ...patch }
+            : { error: 'booking_already_arrived' },
+      })
+    })
+  const recordedAt = new Date(Date.now() - 60_000).toISOString()
+  await action('arrival', { arrivedAt: recordedAt, arrivedByUserId: 'ops-1' })
+  await action('payment', { paidAt: recordedAt, paidByUserId: 'admin-1' })
+  await action(
+    'no-show',
+    { status: 'no_show', noShowAt: recordedAt, noShowByUserId: 'ops-1' },
+    noShowStatus,
+  )
+  return {
+    writes,
+    setDetail: (patch: Record<string, unknown>) => {
+      currentDetail = { ...currentDetail, ...patch }
+    },
+  }
+}
+
+test('records arrival and payment independently from the detail screen', async ({ page }) => {
+  await english(page)
+  const { writes } = await stubAttendance(page)
+  await page.goto(`/staff/bookings/${BOOKING_ID}`)
+
+  await expect(page.getByRole('button', { name: 'Record arrival' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Record venue payment' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Mark no-show' })).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Record arrival' }).click()
+  await expect(page.getByText('Arrived at')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Record arrival' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Record venue payment' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Record venue payment' }).click()
+  await expect(page.getByText('Paid at')).toBeVisible()
+  expect(writes).toEqual(['POST arrival', 'POST payment'])
+})
+
+test('marks a no-show only after explicit confirmation and shows a localized conflict', async ({ page }) => {
+  await english(page)
+  const { writes, setDetail } = await stubAttendance(page)
+  setDetail({ startsAt: new Date(Date.now() - 3_600_000).toISOString() })
+  await page.goto(`/staff/bookings/${BOOKING_ID}`)
+
+  await page.getByRole('button', { name: 'Mark no-show' }).click()
+  await expect(page.getByText('Mark this booking as a no-show? This cannot be undone.')).toBeVisible()
+  await page.getByRole('button', { name: 'Keep booking' }).click()
+  await expect(page.getByRole('button', { name: 'Confirm no-show' })).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Mark no-show' }).click()
+  await page.getByRole('button', { name: 'Confirm no-show' }).click()
+  await expect(page.getByText('No-show', { exact: true }).first()).toBeVisible()
+  await expect(page.getByText('Marked no-show at')).toBeVisible()
+  expect(writes).toEqual(['POST no-show'])
+})
+
+test('a refused no-show keeps the panel open with a localized error', async ({ page }) => {
+  await english(page)
+  const { setDetail } = await stubAttendance(page, 409)
+  setDetail({ startsAt: new Date(Date.now() - 3_600_000).toISOString() })
+  await page.goto(`/staff/bookings/${BOOKING_ID}`)
+
+  await page.getByRole('button', { name: 'Mark no-show' }).click()
+  await page.getByRole('button', { name: 'Confirm no-show' }).click()
+  await expect(page.getByRole('alert')).toContainText('This booking has already been marked as arrived.')
+  await expect(page.getByRole('button', { name: 'Confirm no-show' })).toBeVisible()
 })

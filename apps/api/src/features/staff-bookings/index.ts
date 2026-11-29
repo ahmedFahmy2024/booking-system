@@ -1,5 +1,5 @@
 import { zValidator } from '@hono/zod-validator'
-import { and, asc, desc, eq, gte, ilike, isNull, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gte, ilike, inArray, isNull, or, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import type { AuthEnv } from '../../auth/middleware.js'
@@ -29,7 +29,7 @@ const listQuerySchema = z.object({
   reference: z.string().trim().max(120).default(''),
   filmId: z.uuid().optional(),
   showtimeId: z.uuid().optional(),
-  status: z.enum(['all', 'confirmed', 'cancelled']).default('all'),
+  status: z.enum(['all', 'confirmed', 'cancelled', 'no_show']).default('all'),
   period: z.enum(['upcoming', 'all']).default('upcoming'),
   page: z.coerce.number().int().min(1).max(10000).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
@@ -43,7 +43,7 @@ interface StaffListRow {
   reference: string
   customerName: string
   customerEmail: string
-  status: 'confirmed' | 'cancelled'
+  status: 'confirmed' | 'cancelled' | 'no_show'
   startsAt: Date
   showtimeStartsAt: Date | null
   filmTitle: string | null
@@ -51,6 +51,12 @@ interface StaffListRow {
   unitPricePiastres: number | null
   totalPiastres: number | null
   cancelledAt: Date | null
+  arrivedAt: Date | null
+  arrivedByUserId: string | null
+  paidAt: Date | null
+  paidByUserId: string | null
+  noShowAt: Date | null
+  noShowByUserId: string | null
   idempotencyResponse: StoredConfirmationResponse | null
 }
 
@@ -71,6 +77,12 @@ function listItem(row: StaffListRow) {
     unitPricePiastres: row.unitPricePiastres,
     totalPiastres: row.totalPiastres,
     cancelledAt: toIso(row.cancelledAt),
+    arrivedAt: toIso(row.arrivedAt),
+    arrivedByUserId: row.arrivedByUserId ?? null,
+    paidAt: toIso(row.paidAt),
+    paidByUserId: row.paidByUserId ?? null,
+    noShowAt: toIso(row.noShowAt),
+    noShowByUserId: row.noShowByUserId ?? null,
   }
 }
 
@@ -154,6 +166,12 @@ staffBookingsRoutes.get('/', requireStaff, zValidator('query', listQuerySchema),
       unitPricePiastres: bookings.unitPricePiastres,
       totalPiastres: bookings.totalPiastres,
       cancelledAt: bookings.cancelledAt,
+      arrivedAt: bookings.arrivedAt,
+      arrivedByUserId: bookings.arrivedByUserId,
+      paidAt: bookings.paidAt,
+      paidByUserId: bookings.paidByUserId,
+      noShowAt: bookings.noShowAt,
+      noShowByUserId: bookings.noShowByUserId,
       idempotencyResponse: bookings.idempotencyResponse,
     })
     .from(bookings)
@@ -201,6 +219,12 @@ staffBookingsRoutes.get('/:id', requireStaff, async (c) => {
       cancelledAt: bookings.cancelledAt,
       cancelledByUserId: bookings.cancelledByUserId,
       cancellationReason: bookings.cancellationReason,
+      arrivedAt: bookings.arrivedAt,
+      arrivedByUserId: bookings.arrivedByUserId,
+      paidAt: bookings.paidAt,
+      paidByUserId: bookings.paidByUserId,
+      noShowAt: bookings.noShowAt,
+      noShowByUserId: bookings.noShowByUserId,
       guestLinkExpiresAt: bookings.guestLinkExpiresAt,
       idempotencyResponse: bookings.idempotencyResponse,
     })
@@ -222,6 +246,12 @@ staffBookingsRoutes.get('/:id', requireStaff, async (c) => {
     cancelledAt: toIso(row.cancelledAt),
     cancelledByUserId: row.cancelledByUserId,
     cancellationReason: row.cancellationReason,
+    arrivedAt: toIso(row.arrivedAt),
+    arrivedByUserId: row.arrivedByUserId ?? null,
+    paidAt: toIso(row.paidAt),
+    paidByUserId: row.paidByUserId ?? null,
+    noShowAt: toIso(row.noShowAt),
+    noShowByUserId: row.noShowByUserId ?? null,
     guestLinkSent: Boolean(row.guestLinkExpiresAt),
     guestLinkExpiresAt: toIso(row.guestLinkExpiresAt),
   }
@@ -273,14 +303,19 @@ staffOccupancyRoutes.get('/:id/occupancy', requireStaff, async (c) => {
   if (!showtime) return c.json({ error: 'showtime_not_found' }, 404)
   if (!showtime.layoutSnapshot) return c.json({ error: 'showtime_not_ready' }, 409)
 
-  // Count only claims of confirmed bookings. Every cancellation path also
-  // deletes its claims, but the join keeps a stray/orphan row from reporting a
-  // released seat as booked.
+  // Count claims of bookings that still hold their seats. A no-show keeps its
+  // claims after the showtime starts; every cancellation path deletes claims.
+  // The join keeps a stray/orphan row from reporting a released seat as booked.
   const claims = await getDb()
     .select({ seatId: bookingSeats.seatId })
     .from(bookingSeats)
     .innerJoin(bookings, eq(bookingSeats.bookingId, bookings.id))
-    .where(and(eq(bookingSeats.showtimeId, id), eq(bookings.status, 'confirmed')))
+    .where(
+      and(
+        eq(bookingSeats.showtimeId, id),
+        inArray(bookings.status, ['confirmed', 'no_show']),
+      ),
+    )
 
   const claimed = new Set(claims.map((claim) => claim.seatId))
   const seats = showtime.layoutSnapshot.seats

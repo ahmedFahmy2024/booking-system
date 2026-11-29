@@ -9,6 +9,7 @@ import type { AuthEnv } from '../../auth/middleware.js'
 import { requireAdmin } from '../../auth/middleware.js'
 import { getDb } from '../../db/index.js'
 import { user } from '../../db/auth-schema.js'
+import { recordStaffActivity } from '../activity/index.js'
 
 export const staffRoutes = new Hono<AuthEnv>()
 
@@ -82,6 +83,15 @@ staffRoutes.post('/invite', requireAdmin, zValidator('json', inviteSchema), asyn
     },
   })
 
+  await recordStaffActivity({
+    action: 'staff.invite',
+    outcome: 'invited',
+    actor: { id: c.get('session')!.user.id, name: c.get('session')!.user.name },
+    targetType: 'staff',
+    targetId: created.user.id,
+    eventKey: `staff.invite:${created.user.id}`,
+  })
+
   return c.json({ id: created.user.id, email: input.email, role: input.role }, 201)
 })
 
@@ -95,7 +105,15 @@ staffRoutes.patch('/:id/role', requireAdmin, zValidator('json', roleSchema), asy
     updated = await getDb()
       .update(user)
       .set({ role })
-      .where(and(eq(user.id, targetId), ne(user.id, actorId), isNotLastActiveAdmin))
+      // An identical retry is a no-op; it must not append a second audit row.
+      .where(
+        and(
+          eq(user.id, targetId),
+          ne(user.id, actorId),
+          ne(user.role, role),
+          isNotLastActiveAdmin,
+        ),
+      )
       .returning({ id: user.id })
   } catch (error) {
     if (isLastAdminError(error)) {
@@ -105,8 +123,34 @@ staffRoutes.patch('/:id/role', requireAdmin, zValidator('json', roleSchema), asy
   }
 
   if (updated.length === 0) {
+    const [existing] = await getDb()
+      .select({ role: user.role })
+      .from(user)
+      .where(eq(user.id, targetId))
+      .limit(1)
+    if (existing?.role === role) {
+      // Replay repair: the fixed key keeps this idempotent.
+      await recordStaffActivity({
+        action: 'staff.role_change',
+        outcome: 'role_changed',
+        actor: { id: actorId, name: c.get('session')!.user.name },
+        targetType: 'staff',
+        targetId,
+        eventKey: `staff.role_change:${targetId}:${role}`,
+      })
+      return c.json({ id: targetId, role })
+    }
     return c.json({ error: 'staff_role_change_not_allowed' }, 409)
   }
+
+  await recordStaffActivity({
+    action: 'staff.role_change',
+    outcome: 'role_changed',
+    actor: { id: actorId, name: c.get('session')!.user.name },
+    targetType: 'staff',
+    targetId,
+    eventKey: `staff.role_change:${targetId}:${role}`,
+  })
 
   return c.json({ id: targetId, role })
 })
@@ -121,7 +165,14 @@ staffRoutes.post('/:id/deactivate', requireAdmin, async (c) => {
     updated = await getDb()
       .update(user)
       .set({ banned: true, banReason: reason })
-      .where(and(eq(user.id, targetId), ne(user.id, actorId), isNotLastActiveAdmin))
+      .where(
+        and(
+          eq(user.id, targetId),
+          ne(user.id, actorId),
+          eq(user.banned, false),
+          isNotLastActiveAdmin,
+        ),
+      )
       .returning({ id: user.id })
   } catch (error) {
     if (isLastAdminError(error)) {
@@ -131,6 +182,24 @@ staffRoutes.post('/:id/deactivate', requireAdmin, async (c) => {
   }
 
   if (updated.length === 0) {
+    const [existing] = await getDb()
+      .select({ banned: user.banned, banReason: user.banReason })
+      .from(user)
+      .where(eq(user.id, targetId))
+      .limit(1)
+    if (existing?.banned) {
+      // Already deactivated: repair a missing audit row without revoking again.
+      await recordStaffActivity({
+        action: 'staff.deactivate',
+        outcome: 'deactivated',
+        actor: { id: actorId, name: c.get('session')!.user.name },
+        targetType: 'staff',
+        targetId,
+        reason: existing.banReason,
+        eventKey: `staff.deactivate:${targetId}:${existing.banReason ?? ''}`,
+      })
+      return c.json({ id: targetId, banned: true })
+    }
     return c.json({ error: 'staff_deactivation_not_allowed' }, 409)
   }
 
@@ -145,6 +214,17 @@ staffRoutes.post('/:id/deactivate', requireAdmin, async (c) => {
     return c.json({ error: 'session_revocation_pending' }, 502)
   }
 
+  await recordStaffActivity({
+    action: 'staff.deactivate',
+    outcome: 'deactivated',
+    actor: { id: actorId, name: c.get('session')!.user.name },
+    targetType: 'staff',
+    targetId,
+    reason,
+    // The generated ban reason is stored on the row, so replays derive the same key.
+    eventKey: `staff.deactivate:${targetId}:${reason}`,
+  })
+
   return c.json({ id: targetId, banned: true })
 })
 
@@ -154,12 +234,38 @@ staffRoutes.post('/:id/reactivate', requireAdmin, async (c) => {
   const updated = await getDb()
     .update(user)
     .set({ banned: false, banReason: null })
-    .where(eq(user.id, targetId))
+    .where(and(eq(user.id, targetId), eq(user.banned, true)))
     .returning({ id: user.id })
 
   if (updated.length === 0) {
+    const [existing] = await getDb()
+      .select({ banned: user.banned })
+      .from(user)
+      .where(eq(user.id, targetId))
+      .limit(1)
+    if (existing && !existing.banned) {
+      // Already active: replay the response and repair a missing audit row.
+      await recordStaffActivity({
+        action: 'staff.reactivate',
+        outcome: 'reactivated',
+        actor: { id: c.get('session')!.user.id, name: c.get('session')!.user.name },
+        targetType: 'staff',
+        targetId,
+        eventKey: `staff.reactivate:${targetId}`,
+      })
+      return c.json({ id: targetId, banned: false })
+    }
     return c.json({ error: 'staff_not_found' }, 404)
   }
+
+  await recordStaffActivity({
+    action: 'staff.reactivate',
+    outcome: 'reactivated',
+    actor: { id: c.get('session')!.user.id, name: c.get('session')!.user.name },
+    targetType: 'staff',
+    targetId,
+    eventKey: `staff.reactivate:${targetId}`,
+  })
 
   return c.json({ id: targetId, banned: false })
 })
