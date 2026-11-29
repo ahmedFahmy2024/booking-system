@@ -15,6 +15,22 @@ export type StaffBookingsSearch = z.output<typeof staffBookingsSearchSchema>
 
 export const BOOKING_STATUSES = ['confirmed', 'cancelled', 'no_show'] as const
 export const SHOWTIME_STATUSES = ['draft', 'published', 'cancelled'] as const
+export const MAIL_DELIVERY_STATUSES = [
+  'none',
+  'pending',
+  'processing',
+  'accepted',
+  'delivered',
+  'failed',
+] as const
+
+/** B7.3: acceptance and delivery are distinct; no recipient or credential is exposed. */
+const guestLinkDeliverySchema = z.object({
+  status: z.enum(MAIL_DELIVERY_STATUSES),
+  deliveredAt: z.string().nullable(),
+  acceptedAt: z.string().nullable(),
+  attempts: z.number().int(),
+})
 
 /** D5: arrival, venue payment and no-show are independent, attributed facts. */
 const attendanceFields = {
@@ -65,6 +81,7 @@ const detailCommon = {
   ...attendanceFields,
   guestLinkSent: z.boolean(),
   guestLinkExpiresAt: z.string().nullable(),
+  guestLinkDelivery: guestLinkDeliverySchema,
   showtimeId: z.uuid().nullable(),
   showtimeStatus: z.enum(SHOWTIME_STATUSES).nullable(),
   unitPricePiastres: z.number().int().nullable(),
@@ -173,6 +190,24 @@ export function staffBookingErrorKey(
   if (code === 'showtime_not_found') return 'showtimeNotFound'
   if (code === 'showtime_not_ready') return 'showtimeNotReady'
   return fallback
+}
+
+export const staffResendResponseSchema = z.object({
+  id: z.uuid(),
+  sent: z.literal(true),
+})
+
+export type StaffDeliveryMessageKey =
+  | 'guestLinkExpired'
+  | 'guestLinkUnavailable'
+  | 'resendFailed'
+
+/** Only machine codes are surfaced; raw error text may contain a request URL. */
+export function staffDeliveryErrorKey(error: unknown): StaffDeliveryMessageKey {
+  const code = error instanceof ApiRequestError ? error.code : null
+  if (code === 'guest_link_expired') return 'guestLinkExpired'
+  if (code === 'guest_link_unavailable') return 'guestLinkUnavailable'
+  return 'resendFailed'
 }
 
 export type StaffAttendanceMessageKey =

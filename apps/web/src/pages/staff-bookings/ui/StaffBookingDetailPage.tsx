@@ -4,6 +4,7 @@ import { formatCairoDateTime, formatEgp } from '@/shared/lib'
 import { AsyncSection, Badge, Card, CardContent, Skeleton } from '@/shared/ui'
 import { useStaffBooking, useStaffOccupancy } from '../model/useStaffBookings'
 import type { StaffBookingDetail, StaffBookingsSearch } from '../model/staff-bookings'
+import { GuestLinkDeliveryPanel } from './GuestLinkDeliveryPanel'
 import { StaffBookingActions } from './StaffBookingActions'
 
 function OccupancyPanel({ showtimeId }: { showtimeId: string }) {
@@ -160,13 +161,12 @@ export function StaffBookingDetailPage({
             )}
             <AttendanceDetails data={data} locale={locale} />
           </dl>
-          <p className="text-sm text-muted-foreground">
-            {data.guestLinkSent ? t('guestLinkSent') : t('guestLinkNotSent')}
-          </p>
         </CardContent>
       </Card>
 
       <StaffBookingActions booking={data} />
+
+      <GuestLinkDeliveryPanel booking={data} />
 
       {data.showtimeId && (
         <AsyncSection

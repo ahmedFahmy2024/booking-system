@@ -37,6 +37,12 @@ function booking(overrides: Partial<StaffBookingDetail> = {}): StaffBookingDetai
     noShowAt: null,
     noShowByUserId: null,
     guestLinkSent: true,
+    guestLinkDelivery: {
+      status: 'accepted',
+      deliveredAt: null,
+      acceptedAt: '2026-11-29T10:00:00.000Z',
+      attempts: 1,
+    },
     guestLinkExpiresAt: null,
     showtimeId: '44444444-4444-4444-8444-444444444444',
     showtimeStatus: 'published',

@@ -128,6 +128,13 @@ const detailRow = {
   idempotencyResponse: frozenResponse,
 }
 
+const deliveryRow = {
+  status: 'accepted' as const,
+  attempts: 1,
+  acceptedAt: new Date('2026-11-29T10:00:00.000Z'),
+  deliveredAt: new Date('2026-11-29T10:01:00.000Z'),
+}
+
 const snapshot = {
   auditoriumId: '22222222-2222-4222-8222-222222222222',
   auditoriumName: 'القاعة ١',
@@ -196,6 +203,7 @@ describe('B6.1 staff booking reads', () => {
           .mockReturnValueOnce(chain([{ count: 0 }]))
           .mockReturnValueOnce(chain([]))
           .mockReturnValueOnce(chain([detailRow]))
+          .mockReturnValueOnce(chain([]))
           .mockReturnValueOnce(chain([occupancyRow]))
           .mockReturnValueOnce(chain([]))
           .mockReturnValueOnce(chain([]))
@@ -328,7 +336,9 @@ describe('B6.1 staff booking reads', () => {
     beforeEach(() => mocks.getSession.mockResolvedValue(adminSession))
 
     it('returns frozen cinema details with attribution and no credential', async () => {
-      mocks.select.mockReturnValueOnce(chain([detailRow]))
+      mocks.select
+        .mockReturnValueOnce(chain([detailRow]))
+        .mockReturnValueOnce(chain([deliveryRow]))
       const res = await detail()
       expect(res.status).toBe(200)
       const body = await res.json()
@@ -349,6 +359,12 @@ describe('B6.1 staff booking reads', () => {
         noShowByUserId: null,
         guestLinkSent: true,
         guestLinkExpiresAt: '2026-12-08T16:00:00.000Z',
+        guestLinkDelivery: {
+          status: 'delivered',
+          deliveredAt: '2026-11-29T10:01:00.000Z',
+          acceptedAt: '2026-11-29T10:00:00.000Z',
+          attempts: 1,
+        },
         filmTitle: 'فيلم الاختبار',
         startsAt: STARTS_AT.toISOString(),
         showtimeId: SHOWTIME_ID,
@@ -363,13 +379,21 @@ describe('B6.1 staff booking reads', () => {
     })
 
     it('returns the legacy shape for a prototype row', async () => {
-      mocks.select.mockReturnValueOnce(chain([{ ...detailRow, idempotencyResponse: null, serviceName: 'Haircut' }]))
+      mocks.select
+        .mockReturnValueOnce(chain([{ ...detailRow, idempotencyResponse: null, serviceName: 'Haircut' }]))
+        .mockReturnValueOnce(chain([]))
       const res = await detail()
       expect(res.status).toBe(200)
       const body = await res.json()
       expect(body.serviceName).toBe('Haircut')
       expect(body.startsAt).toBe(NOW.toISOString())
       expect(body.seatLabels).toBeUndefined()
+      expect(body.guestLinkDelivery).toEqual({
+        status: 'none',
+        deliveredAt: null,
+        acceptedAt: null,
+        attempts: 0,
+      })
     })
 
     it('returns the same generic 404 for an unknown or malformed id', async () => {

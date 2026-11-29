@@ -139,6 +139,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers()
+  delete process.env.DATABASE_URL
 })
 
 function listBookings() {
@@ -385,6 +386,34 @@ describe('bookings routes', () => {
           targetId: bookingId,
         }),
       )
+    })
+
+    it('keeps the resend contract when the durable mail claim fails', async () => {
+      process.env.DATABASE_URL = 'postgresql://user:pass@localhost/booking_system_test'
+      mocks.getSession.mockResolvedValue(operationsSession)
+      mocks.limit.mockResolvedValueOnce([linkBooking])
+      mocks.returning
+        .mockResolvedValueOnce([
+          {
+            id: 'mail-row-1',
+            status: 'pending',
+            attempts: 0,
+            providerMessageId: null,
+            acceptedAt: null,
+            deliveredAt: null,
+            deliveryKey: `guest-link/${reference}/resend-failed-claim`,
+            kind: 'guest-link',
+            recipient: 'encrypted',
+            encryptedPayload: 'encrypted',
+          },
+        ])
+        .mockRejectedValueOnce(new Error('connection lost'))
+
+      const res = await postResend()
+
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ id: bookingId, sent: true })
+      expect(getCapturedMessages()).toHaveLength(0)
     })
 
     it('refuses to resend an expired link and leaves its expiry unchanged', async () => {

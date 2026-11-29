@@ -11,3 +11,4 @@ Use the [verification skill](../SKILL.md) for launch, doctor, evidence, and clea
 - [Staff arrivals, payments and no-shows](staff-attendance.md) — independent attributed writes, the showtime-start no-show cutoff, compare-and-swap races, and the live/browser paths.
 - [Staff activity log](staff-activity.md) — attributed audit rows for significant staff changes, idempotent replays, the staff-only read projection, and the live/browser paths.
 - [Durable mail delivery](mail-delivery.md) — encrypted queue rows, retry/idempotency states, Arabic RTL templates, provider acceptance vs delivery, and the isolated-database rehearsal.
+- [Staff delivery status and resend](staff-delivery.md) — the detail projection, same-link resend, signed `delivered_at` webhook, and the live/browser paths.

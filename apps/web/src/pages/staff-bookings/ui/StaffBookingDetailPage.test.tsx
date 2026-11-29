@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   useStaffArrival: vi.fn(),
   useStaffPayment: vi.fn(),
   useStaffNoShow: vi.fn(),
+  useStaffResendGuestLink: vi.fn(),
 }))
 
 vi.mock('../model/useStaffBookings', () => ({
@@ -21,6 +22,10 @@ vi.mock('../model/useStaffAttendance', () => ({
   useStaffArrival: mocks.useStaffArrival,
   useStaffPayment: mocks.useStaffPayment,
   useStaffNoShow: mocks.useStaffNoShow,
+}))
+
+vi.mock('../model/useStaffDelivery', () => ({
+  useStaffResendGuestLink: mocks.useStaffResendGuestLink,
 }))
 
 vi.mock('@tanstack/react-router', () => ({
@@ -63,6 +68,12 @@ const cinemaDetail: StaffBookingDetail = {
   noShowByUserId: null,
   guestLinkSent: true,
   guestLinkExpiresAt: '2026-12-08T16:00:00.000Z',
+  guestLinkDelivery: {
+    status: 'accepted',
+    deliveredAt: null,
+    acceptedAt: '2026-11-29T10:00:00.000Z',
+    attempts: 1,
+  },
   showtimeId: '44444444-4444-4444-8444-444444444444',
   showtimeStatus: 'cancelled',
   unitPricePiastres: 2500,
@@ -96,6 +107,7 @@ beforeEach(() => {
   mocks.useStaffArrival.mockReturnValue(mutation)
   mocks.useStaffPayment.mockReturnValue(mutation)
   mocks.useStaffNoShow.mockReturnValue(mutation)
+  mocks.useStaffResendGuestLink.mockReturnValue(mutation)
 })
 
 describe('StaffBookingDetailPage', () => {
@@ -155,5 +167,23 @@ describe('StaffBookingDetailPage', () => {
   it('keeps the attendance panel hidden for a cancelled booking', () => {
     render(<StaffBookingDetailPage bookingId={cinemaDetail.id} backSearch={backSearch} />)
     expect(screen.queryByRole('heading', { name: 'تسجيل الحضور والدفع' })).toBeNull()
+  })
+
+  it('shows delivery status and resends the same link for an unexpired booking', () => {
+    const mutate = vi.fn()
+    mocks.useStaffResendGuestLink.mockReturnValue({ mutate, isPending: false })
+    render(<StaffBookingDetailPage bookingId={cinemaDetail.id} backSearch={backSearch} />)
+    expect(screen.getByRole('heading', { name: 'توصيل رابط الحجز' })).toBeDefined()
+    expect(screen.getByText(/استلمته خدمة البريد/)).toBeDefined()
+    screen.getByRole('button', { name: 'إعادة إرسال الرابط نفسه' }).click()
+    expect(mutate).toHaveBeenCalledWith(cinemaDetail.id, expect.any(Object))
+  })
+
+  it('hides the resend action for an expired link', () => {
+    mocks.useStaffBooking.mockReturnValue({
+      data: { ...cinemaDetail, guestLinkExpiresAt: '2020-01-01T00:00:00.000Z' },
+    })
+    render(<StaffBookingDetailPage bookingId={cinemaDetail.id} backSearch={backSearch} />)
+    expect(screen.queryByRole('button', { name: 'إعادة إرسال الرابط نفسه' })).toBeNull()
   })
 })

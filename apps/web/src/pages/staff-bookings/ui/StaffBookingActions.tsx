@@ -1,4 +1,4 @@
-import { useId, useState, useSyncExternalStore } from 'react'
+import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Alert, AlertDescription, Button, Card, CardContent } from '@/shared/ui'
 import {
@@ -10,27 +10,7 @@ import {
   useStaffNoShow,
   useStaffPayment,
 } from '../model/useStaffAttendance'
-
-// A cached clock exposed as an external store: the action becomes available
-// within one tick of the showtime start without a page reload. The API still
-// re-checks the exact stored instant before accepting the write.
-let cachedNow = Date.now()
-
-function subscribeToClock(onChange: () => void) {
-  const timer = setInterval(() => {
-    cachedNow = Date.now()
-    onChange()
-  }, 30_000)
-  return () => clearInterval(timer)
-}
-
-function useStaffNow() {
-  return useSyncExternalStore(
-    subscribeToClock,
-    () => cachedNow,
-    () => 0,
-  )
-}
+import { useStaffNow } from '../model/useStaffNow'
 
 function NoShowConfirmation({
   isPending,

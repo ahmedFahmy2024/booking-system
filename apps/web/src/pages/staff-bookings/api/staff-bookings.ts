@@ -7,6 +7,7 @@ import {
   staffNoShowResponseSchema,
   staffOccupancySchema,
   staffPaymentResponseSchema,
+  staffResendResponseSchema,
   staffBookingsQueryString,
   type StaffBookingsSearch,
 } from '../model/staff-bookings'
@@ -50,5 +51,12 @@ export function recordStaffPayment(id: string) {
 export function recordStaffNoShow(id: string) {
   return request(`/staff/bookings/${encodeURIComponent(id)}/no-show`, { method: 'POST' }).then(
     (body) => staffNoShowResponseSchema.parse(body),
+  )
+}
+
+/** B7.3: the API reuses the stored link; no body and no guest credential is sent. */
+export function resendGuestLink(id: string) {
+  return request(`/bookings/${encodeURIComponent(id)}/guest-link/resend`, { method: 'POST' }).then(
+    (body) => staffResendResponseSchema.parse(body),
   )
 }

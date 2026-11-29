@@ -5,6 +5,7 @@ import { z } from 'zod'
 import type { AuthEnv } from '../../auth/middleware.js'
 import { requireStaff } from '../../auth/middleware.js'
 import { getDb } from '../../db/index.js'
+import { guestLinkDeliveryFor } from '../mail/delivery.js'
 import {
   bookingSeats,
   bookings,
@@ -237,6 +238,7 @@ staffBookingsRoutes.get('/:id', requireStaff, async (c) => {
 
   if (!row) return c.json({ error: 'booking_not_found' }, 404)
 
+  const delivery = await guestLinkDeliveryFor(row.reference)
   const common = {
     id: row.id,
     reference: row.reference,
@@ -254,6 +256,7 @@ staffBookingsRoutes.get('/:id', requireStaff, async (c) => {
     noShowByUserId: row.noShowByUserId ?? null,
     guestLinkSent: Boolean(row.guestLinkExpiresAt),
     guestLinkExpiresAt: toIso(row.guestLinkExpiresAt),
+    guestLinkDelivery: delivery,
   }
 
   const frozen = row.idempotencyResponse

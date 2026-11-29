@@ -58,6 +58,12 @@ const detail = {
   noShowByUserId: null,
   guestLinkSent: true,
   guestLinkExpiresAt: '2026-12-08T16:00:00.000Z',
+  guestLinkDelivery: {
+    status: 'accepted',
+    deliveredAt: null,
+    acceptedAt: '2026-11-29T10:00:00.000Z',
+    attempts: 1,
+  },
   showtimeId: SHOWTIME_ID,
   showtimeStatus: 'published',
   unitPricePiastres: 2500,
@@ -318,4 +324,63 @@ test('a refused no-show keeps the panel open with a localized error', async ({ p
   await page.getByRole('button', { name: 'Confirm no-show' }).click()
   await expect(page.getByRole('alert')).toContainText('This booking has already been marked as arrived.')
   await expect(page.getByRole('button', { name: 'Confirm no-show' })).toBeVisible()
+})
+
+/** B7.3: the resend is an unauthenticated-body POST to the bookings slice. */
+async function stubDelivery(page: Page, status = 200) {
+  await stubList(page)
+  let currentDetail: Record<string, unknown> = { ...detail }
+  const writes: string[] = []
+  await page.route('**/api/staff/bookings/*', (route) => {
+    if (route.request().url().includes('/filters')) return route.fallback()
+    return route.fulfill({ json: currentDetail })
+  })
+  await page.route('**/api/bookings/*/guest-link/resend', async (route) => {
+    writes.push(`${route.request().method()} ${route.request().url()}`)
+    if (status === 200) {
+      currentDetail = {
+        ...currentDetail,
+        guestLinkDelivery: {
+          status: 'delivered',
+          deliveredAt: '2026-11-29T10:05:00.000Z',
+          acceptedAt: detail.guestLinkDelivery.acceptedAt,
+          attempts: 2,
+        },
+      }
+      return route.fulfill({ status, json: { id: BOOKING_ID, sent: true } })
+    }
+    return route.fulfill({ status, json: { error: 'guest_link_expired' } })
+  })
+  return { writes, state: () => currentDetail }
+}
+
+test('shows delivery status and resends the same link without changing the booking', async ({ page }) => {
+  await english(page)
+  const { writes, state } = await stubDelivery(page)
+  await page.goto(`/staff/bookings/${BOOKING_ID}`)
+
+  await expect(page.getByRole('heading', { name: 'Guest link delivery' })).toBeVisible()
+  await expect(page.getByText('Accepted by the provider')).toBeVisible()
+  await page.getByRole('button', { name: 'Resend the same link' }).click()
+  await expect(page.getByText(/Delivery status: Delivered/)).toBeVisible()
+
+  expect(writes).toHaveLength(1)
+  expect(writes[0]).toMatch(new RegExp(`^POST .*/api/bookings/${BOOKING_ID}/guest-link/resend$`))
+  await expect(page.getByText('A1، A2')).toBeVisible()
+  await expect(page.getByText('Occupancy 50%')).toBeVisible()
+  expect(state().guestLinkExpiresAt).toBe(detail.guestLinkExpiresAt)
+  expect(state().status).toBe('confirmed')
+  expect(await page.content()).not.toContain('gl_')
+})
+
+test('a refused resend shows a localized Arabic error and leaves the booking intact', async ({ page }) => {
+  const { writes, state } = await stubDelivery(page, 409)
+  await page.goto(`/staff/bookings/${BOOKING_ID}`)
+
+  await page.getByRole('button', { name: 'إعادة إرسال الرابط نفسه' }).click()
+  await expect(page.getByRole('alert')).toContainText('انتهت صلاحية الرابط الخاص')
+  expect(writes).toHaveLength(1)
+  expect(state().guestLinkExpiresAt).toBe(detail.guestLinkExpiresAt)
+  expect(state().guestLinkDelivery).toEqual(detail.guestLinkDelivery)
+  expect(state().status).toBe('confirmed')
 })

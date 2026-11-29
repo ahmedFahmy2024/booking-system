@@ -4,7 +4,13 @@ import { neon } from '@neondatabase/serverless'
 import { app } from '../src/app.js'
 import { auth } from '../src/auth.js'
 import { decryptRecoverableSecret } from '../src/features/guest/credentials.js'
-import { clearCapturedMessages, getCapturedMessages } from '../src/features/mail/index.js'
+import {
+  clearCapturedMessages,
+  getCapturedMessages,
+  localMailAdapter,
+  setMailAdapter,
+} from '../src/features/mail/index.js'
+import { stampDelivery } from '../src/features/mail/webhook.js'
 import { bookingCutoffAt, isBookingClosed } from '../src/features/showtimes/schedule.js'
 
 /**
@@ -107,6 +113,9 @@ async function cleanup() {
   for (const id of showtimeIds) {
     // B7.2: stable per-booking keys keep notices scoped to a fixture showtime.
     await sql`DELETE FROM mail_messages WHERE delivery_key LIKE ${`showtime-cancellation/${id}/%`}`
+  }
+  for (const key of b73MailKeys) {
+    await sql`DELETE FROM mail_messages WHERE delivery_key = ${key}`
   }
   for (const id of showtimeIds) {
     await sql`DELETE FROM booking_seats WHERE showtime_id = ${id}`
@@ -390,6 +399,8 @@ async function cancellationNotices(showtimeId: string) {
 }
 
 const results: Record<string, unknown> = {}
+/** B7.3: exact keys created by this rehearsal, removed in cleanup. */
+const b73MailKeys: string[] = []
 const prototypeBefore = await sql`
   SELECT
     (SELECT count(*)::int FROM services) AS services,
@@ -778,6 +789,13 @@ try {
     seatLabels: string[]
     totalPiastres: number
     guestLinkSent: boolean
+    guestLinkExpiresAt: string | null
+    guestLinkDelivery: {
+      status: string
+      deliveredAt: string | null
+      acceptedAt: string | null
+      attempts: number
+    }
   }
   assert.equal(staffDetail.reference, readReference)
   assert.equal(staffDetail.filmTitle, 'فيلم التحقق الحي')
@@ -813,6 +831,128 @@ try {
     detailReferenceMatches: staffDetail.reference === readReference,
     occupancy: occupancyView,
     missingDetailStatus: missingDetail.status,
+  }
+
+  // B7.3: delivery status is additive; a staff resend reuses the stored
+  // credential and never changes expiry, booking state or seat claims.
+  assert.equal(staffDetail.guestLinkDelivery.status, 'accepted')
+  assert.equal(staffDetail.guestLinkDelivery.deliveredAt, null)
+  const expiresBeforeResend = staffDetail.guestLinkExpiresAt
+  const priceMail = getCapturedMessages().find(
+    (message) => message.kind === 'guest-link' && message.to === 'b46-price@example.com',
+  )
+  assert.ok(priceMail, 'the staff-read booking did not email a guest link')
+  const originalToken = new URL(/(https?:\/\/[^\s]+)/.exec(priceMail.text)![1]).searchParams.get('token')
+  const countsBeforeResend = await counts(showtime.price)
+  const claimsBeforeResend = await claimedSeats(showtime.price)
+  const resend = await app.request(`/bookings/${String(unquoted.body.id)}/guest-link/resend`, {
+    method: 'POST',
+    headers: {
+      Origin: 'http://localhost:3000',
+      'x-forwarded-for': '203.0.113.47',
+      Cookie: cookie,
+    },
+  })
+  assert.equal(resend.status, 200)
+  assert.deepEqual(await resend.json(), { id: unquoted.body.id, sent: true })
+
+  const resendRowsFor = async () => {
+    const rows = await sql`SELECT delivery_key, status, delivered_at FROM mail_messages WHERE kind = 'guest-link'`
+    return rows.filter((row) =>
+      String(row.delivery_key).startsWith(`guest-link/${readReference}/resend-`),
+    )
+  }
+  const afterFirstResend = await resendRowsFor()
+  assert.equal(afterFirstResend.length, 1)
+  assert.equal(afterFirstResend[0].status, 'accepted')
+  b73MailKeys.push(String(afterFirstResend[0].delivery_key), `guest-link/${readReference}`)
+  const resentMails = getCapturedMessages().filter(
+    (message) => message.kind === 'guest-link' && message.to === 'b46-price@example.com',
+  )
+  assert.equal(resentMails.length, 2)
+  const resentToken = new URL(/(https?:\/\/[^\s]+)/.exec(resentMails[1].text)![1]).searchParams.get('token')
+  assert.equal(resentToken, originalToken, 'resend did not reuse the same private link')
+
+  const afterResendResponse = await staffRead(`/staff/bookings/${String(unquoted.body.id)}`, cookie)
+  const afterResend = (await afterResendResponse.json()) as {
+    status: string
+    guestLinkExpiresAt: string | null
+    guestLinkDelivery: { status: string; deliveredAt: string | null; attempts: number }
+  }
+  assert.equal(afterResend.guestLinkExpiresAt, expiresBeforeResend, 'resend extended the link expiry')
+  assert.equal(afterResend.status, 'confirmed')
+  assert.deepEqual(await counts(showtime.price), countsBeforeResend)
+  assert.deepEqual(await claimedSeats(showtime.price), claimsBeforeResend)
+
+  // Only a signed provider event may turn acceptance into delivery, and a
+  // repeated event must not change the stored instant. The projection shows the
+  // newest guest-link row, so stamping now makes the detail status `delivered`.
+  const acceptedKey = String(afterFirstResend[0].delivery_key)
+  await stampDelivery(`local-${acceptedKey}`, new Date('2030-01-01T10:00:00.000Z'))
+  const [stamped] = await sql`SELECT delivered_at FROM mail_messages WHERE delivery_key = ${acceptedKey}`
+  assert.equal(new Date(stamped.delivered_at).toISOString(), '2030-01-01T10:00:00.000Z')
+  await stampDelivery(`local-${acceptedKey}`, new Date('2031-01-01T10:00:00.000Z'))
+  const [stampedAgain] = await sql`SELECT delivered_at FROM mail_messages WHERE delivery_key = ${acceptedKey}`
+  assert.equal(new Date(stampedAgain.delivered_at).toISOString(), '2030-01-01T10:00:00.000Z')
+  const deliveredDetailResponse = await staffRead(`/staff/bookings/${String(unquoted.body.id)}`, cookie)
+  const deliveredDetail = (await deliveredDetailResponse.json()) as {
+    guestLinkDelivery: { status: string; deliveredAt: string | null }
+  }
+  assert.equal(deliveredDetail.guestLinkDelivery.status, 'delivered')
+  assert.equal(deliveredDetail.guestLinkDelivery.deliveredAt, '2030-01-01T10:00:00.000Z')
+
+  // A terminal delivery failure stays on the newest mail row; the resend
+  // response and the booking are unchanged. It is not audited as a success.
+  setMailAdapter({
+    async send() {
+      return {
+        accepted: false,
+        error: { name: 'validation_error', message: 'validation_error', retryable: false },
+      }
+    },
+  })
+  let failedResendStatus = 0
+  try {
+    const failedResend = await app.request(`/bookings/${String(unquoted.body.id)}/guest-link/resend`, {
+      method: 'POST',
+      headers: {
+        Origin: 'http://localhost:3000',
+        'x-forwarded-for': '203.0.113.48',
+        Cookie: cookie,
+      },
+    })
+    failedResendStatus = failedResend.status
+  } finally {
+    setMailAdapter(localMailAdapter)
+  }
+  assert.equal(failedResendStatus, 200, 'a mail failure must not fail the staff request')
+  const afterFailedResend = await resendRowsFor()
+  assert.equal(afterFailedResend.length, 2)
+  assert.equal(afterFailedResend[1].status, 'failed')
+  b73MailKeys.push(String(afterFailedResend[1].delivery_key))
+  assert.equal(afterFailedResend[1].delivered_at, null)
+  const afterFailureResponse = await staffRead(`/staff/bookings/${String(unquoted.body.id)}`, cookie)
+  const afterFailure = (await afterFailureResponse.json()) as {
+    status: string
+    guestLinkExpiresAt: string | null
+    guestLinkDelivery: { status: string; deliveredAt: string | null }
+  }
+  assert.equal(afterFailure.status, 'confirmed')
+  assert.equal(afterFailure.guestLinkExpiresAt, expiresBeforeResend)
+  assert.equal(afterFailure.guestLinkDelivery.status, 'failed')
+  assert.deepEqual(await counts(showtime.price), countsBeforeResend)
+
+  results.staffDelivery = {
+    initialStatus: staffDetail.guestLinkDelivery.status,
+    statusAfterFailedResend: afterFailure.guestLinkDelivery.status,
+    statusAfterWebhook: deliveredDetail.guestLinkDelivery.status,
+    sameCredential: resentToken === originalToken,
+    expiryUnchanged: afterResend.guestLinkExpiresAt === expiresBeforeResend,
+    bookingAndClaimsUnchanged:
+      JSON.stringify(await counts(showtime.price)) === JSON.stringify(countsBeforeResend),
+    deliveredAtIdempotent:
+      new Date(stampedAgain.delivered_at).toISOString() ===
+      new Date(stamped.delivered_at).toISOString(),
   }
 
   // B5.3: staff cancel on the guest's request before the showtime starts,

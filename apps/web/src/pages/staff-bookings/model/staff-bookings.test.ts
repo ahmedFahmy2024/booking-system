@@ -12,6 +12,8 @@ import {
   staffNoShowResponseSchema,
   staffOccupancySchema,
   staffPaymentResponseSchema,
+  staffResendResponseSchema,
+  staffDeliveryErrorKey,
 } from './staff-bookings'
 
 const BOOKING_ID = '77777777-7777-4777-8777-777777777777'
@@ -65,6 +67,12 @@ const detailCommon = {
   noShowByUserId: null,
   guestLinkSent: true,
   guestLinkExpiresAt: '2026-12-08T16:00:00.000Z',
+  guestLinkDelivery: {
+    status: 'accepted',
+    deliveredAt: null,
+    acceptedAt: '2026-11-29T10:00:00.000Z',
+    attempts: 1,
+  },
   showtimeId: SHOWTIME_ID,
   showtimeStatus: 'cancelled',
   unitPricePiastres: 2500,
@@ -191,5 +199,33 @@ describe('staff bookings boundary model', () => {
     expect(staffAttendanceErrorKey(new ApiRequestError('x', 409, 'booking_not_confirmed', {}))).toBe('bookingNotConfirmed')
     expect(staffAttendanceErrorKey(new ApiRequestError('x', 409, 'booking_not_payable', {}))).toBe('bookingNotPayable')
     expect(staffAttendanceErrorKey(new Error('boom'))).toBe('attendanceFailed')
+  })
+
+  it('parses a delivery projection and the fixed resend response', () => {
+    expect(
+      staffBookingDetailSchema.parse({ ...detailCommon, filmTitle: 'Cairo', startsAt: detailCommon.guestLinkExpiresAt, auditoriumName: 'A', seatLabels: [] })
+        .guestLinkDelivery.status,
+    ).toBe('accepted')
+    expect(staffResendResponseSchema.parse({ id: BOOKING_ID, sent: true })).toEqual({
+      id: BOOKING_ID,
+      sent: true,
+    })
+    expect(() => staffResendResponseSchema.parse({ id: BOOKING_ID, sent: false })).toThrow()
+    expect(() =>
+      staffBookingDetailSchema.parse({
+        ...detailCommon,
+        guestLinkDelivery: { status: 'unknown' },
+        filmTitle: 'Cairo',
+        startsAt: detailCommon.guestLinkExpiresAt,
+        auditoriumName: 'A',
+        seatLabels: [],
+      }),
+    ).toThrow()
+  })
+
+  it('maps resend codes without surfacing raw error text', () => {
+    expect(staffDeliveryErrorKey(new ApiRequestError('x', 409, 'guest_link_expired', {}))).toBe('guestLinkExpired')
+    expect(staffDeliveryErrorKey(new ApiRequestError('x', 500, 'guest_link_unavailable', {}))).toBe('guestLinkUnavailable')
+    expect(staffDeliveryErrorKey(new Error('boom https://example.com'))).toBe('resendFailed')
   })
 })

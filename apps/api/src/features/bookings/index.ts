@@ -26,7 +26,7 @@ import {
   verifyGuestLinkVerifier,
 } from '../guest/credentials.js'
 import { confirmationRoutes } from './confirmation.js'
-import { resendDeliveryKey, sendGuestLink } from './guest-link.js'
+import { resendDeliveryKey, sendGuestLink, sendGuestLinkWithOutcome } from './guest-link.js'
 
 export const bookingsRoutes = new Hono<AuthEnv>()
 
@@ -135,16 +135,22 @@ bookingsRoutes.post('/:id/guest-link/resend', requireStaff, async (c) => {
     if (!verifyGuestLinkVerifier(booking.guestLinkVerifier, credential)) {
       return c.json({ error: 'guest_link_unavailable' }, 500)
     }
-    await sendGuestLink(booking.customerEmail, booking.reference, credential, {
-      deliveryKey: resendDeliveryKey(booking.reference),
-    })
-    await recordStaffActivity({
-      action: 'delivery.resend',
-      outcome: 'resent',
-      actor,
-      targetType: 'booking',
-      targetId: booking.id,
-    })
+    const outcome = await sendGuestLinkWithOutcome(
+      booking.customerEmail,
+      booking.reference,
+      credential,
+      { deliveryKey: resendDeliveryKey(booking.reference) },
+    )
+    // A failed delivery is visible on the mail row; it is not a completed resend.
+    if (outcome.accepted) {
+      await recordStaffActivity({
+        action: 'delivery.resend',
+        outcome: 'resent',
+        actor,
+        targetType: 'booking',
+        targetId: booking.id,
+      })
+    }
     return c.json({ id: booking.id, sent: true })
   }
 
@@ -165,14 +171,20 @@ bookingsRoutes.post('/:id/guest-link/resend', requireStaff, async (c) => {
     })
     .where(eq(bookings.id, booking.id))
 
-  await sendGuestLink(booking.customerEmail, booking.reference, credential)
-  await recordStaffActivity({
-    action: 'delivery.resend',
-    outcome: 'resent',
-    actor,
-    targetType: 'booking',
-    targetId: booking.id,
-  })
+  const outcome = await sendGuestLinkWithOutcome(
+    booking.customerEmail,
+    booking.reference,
+    credential,
+  )
+  if (outcome.accepted) {
+    await recordStaffActivity({
+      action: 'delivery.resend',
+      outcome: 'resent',
+      actor,
+      targetType: 'booking',
+      targetId: booking.id,
+    })
+  }
   return c.json({ id: booking.id, sent: true })
 })
 

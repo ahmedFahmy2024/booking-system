@@ -154,6 +154,7 @@ Versions were taken from `package.json` when this file was written. For exact li
 
 - **What it does:** Transactional email delivery through Resend's Node SDK.
 - **In this project:** `apps/api/src/features/mail/resend.ts` is selected only when `MAIL_DRIVER=resend`; it reads `RESEND_API_KEY` and `MAIL_FROM` and passes the durable row's `delivery_key` as the Resend idempotency key. The SDK returns `{ data, error }` rather than throwing, so the adapter checks `error` explicitly and classifies retryable (429/5xx) against terminal failures. Development and CI keep the in-memory local adapter. [Skill](../.agents/skills/resend/SKILL.md) · [D6](build-plan.md#d6--email-delivery)
+- **In this project (B7.3):** `apps/api/src/features/mail/webhook.ts` also uses the installed SDK's `resend.webhooks.verify({ payload, headers: { id, timestamp, signature }, webhookSecret })` to check Standard Webhooks signatures on `/webhooks/resend`; it needs `RESEND_WEBHOOK_SECRET` and fails closed without it. No webhook dependency was added.
 - **Rule:** Never call Resend from `apps/web`; never hardcode a key or `from` address; never log a recipient, link or credential. Verify a sender domain before production use. Do not add SMTP, Nodemailer or another email SDK.
 
 ### 12. `drizzle-orm` (^0.45.4)

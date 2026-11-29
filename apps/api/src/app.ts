@@ -6,6 +6,7 @@ import { bookingsRoutes } from './features/bookings/index.js'
 import { publicFilmRoutes, publicShowtimeRoutes } from './features/catalogue/index.js'
 import { cinemaAdminRoutes } from './features/cinema-admin/index.js'
 import { guestRoutes } from './features/guest/index.js'
+import { mailWebhookRoutes } from './features/mail/webhook.js'
 import { servicesRoutes } from './features/services/index.js'
 import { showtimeAdminRoutes } from './features/showtimes/index.js'
 import { staffRoutes } from './features/staff/index.js'
@@ -34,6 +35,8 @@ app.route('/films', publicFilmRoutes)
 app.route('/showtimes', publicShowtimeRoutes)
 app.route('/services', servicesRoutes)
 app.route('/guest', guestRoutes)
+// Signature-verified provider callbacks; no staff session is involved.
+app.route('/webhooks', mailWebhookRoutes)
 
 export type AppType = typeof app
 export default app

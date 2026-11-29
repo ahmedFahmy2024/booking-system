@@ -192,7 +192,12 @@ try {
   const [terminal] = await rowsFor(`${prefix}/terminal`)
   assert.equal(terminal.status, 'failed')
   assert.equal(terminal.next_attempt_at, null)
-  results.terminal = { status: terminal.status, scheduled: Boolean(terminal.next_attempt_at) }
+  assert.equal(terminal.delivered_at, null, 'acceptance and delivery are distinct states')
+  results.terminal = {
+    status: terminal.status,
+    scheduled: Boolean(terminal.next_attempt_at),
+    deliveredAt: terminal.delivered_at,
+  }
 } finally {
   setMailAdapter(localMailAdapter)
   clearCapturedMessages()

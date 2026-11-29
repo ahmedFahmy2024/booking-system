@@ -1,6 +1,6 @@
 # Durable mail delivery (B7.1)
 
-Outgoing mail is recorded in `mail_messages` before delivery (D6). Each row has a stable `delivery_key` (the Resend idempotency key), the kind, an AES-GCM encrypted recipient and payload, status (`pending`/`processing`/`accepted`/`failed`), attempts, retry time, provider message id, acceptance time, a reserved `delivered_at` and a centrally sanitized error. Provider acceptance is not delivery: `delivered_at` stays null until a future webhook (B7.3) sets it.
+Outgoing mail is recorded in `mail_messages` before delivery (D6). Each row has a stable `delivery_key` (the Resend idempotency key), the kind, an AES-GCM encrypted recipient and payload, status (`pending`/`processing`/`accepted`/`failed`), attempts, retry time, provider message id, acceptance time, a nullable `delivered_at` and a centrally sanitized error. Provider acceptance is not delivery: `delivered_at` stays null until a signature-verified webhook sets it.
 
 ## Sub-features and checks
 
@@ -26,4 +26,4 @@ Migrations through `0015_naive_shaman.sql` must be applied to the isolated datab
 - The provider idempotency window is 24 hours. A same-key replay after that window could send again, so retries should complete promptly; the durable row keeps its original stable key.
 - Without `DATABASE_URL` (unit tests, local development) there is no durable row, but the adapter still runs; this preserves the pre-B7.1 call contract and keeps CI offline.
 - B7.2 adds the `showtime-cancellation` kind, an Arabic RTL notice without a private link, `sendMailWithOutcome` for the per-recipient outcome, and a stable key `showtime-cancellation/<showtimeId>/<reference>` so a replayed cancellation never duplicates a row or a local delivery. Only bookings cancelled at the showtime's stored `cancelled_at` instant are notified; an earlier guest or staff cancellation is left alone. `verify:booking-live` asserts one accepted encrypted row per affected booking, no credential in the payload and no resend after replay.
-- Delivery status visible to staff, resending from the UI and provider webhooks for `delivered_at` belong to B7.3; acceptance is still not delivery.
+- B7.3 adds the staff delivery projection, same-link resend and the signed webhook. See [staff delivery](staff-delivery.md); acceptance is still not delivery.
