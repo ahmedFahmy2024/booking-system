@@ -31,3 +31,14 @@ Read the [architecture reference](ARCHITECTURE.md) for file placement and import
 - Parse untrusted network or configuration data at the boundary. Derive types from the authoritative schema where practical. Model distinct outcomes explicitly when callers need to handle them differently.
 - Read immediate callers before changing a shared contract. Reuse existing behavior and helpers where they satisfy the requirement, and name types and files for their domain role.
 - Test the affected behavior through its normal entry point. Use the existing Vitest and Playwright coverage when it fits, and add targeted regression coverage when an existing check cannot establish the change. Use the isolated database described in the [verification skill](../.agents/skills/verify-booking-system/SKILL.md) for browser writes.
+
+## Deployment and configuration (B8 — proposed)
+
+B8.0 added documentation only. The following standards apply when a later, approved B8 phase changes deployment configuration; they do not authorize a code change now.
+
+- Keep PostgreSQL as the single source of truth. Do not replace database constraints, atomic `db.batch()` writes, idempotency keys, or the encrypted `mail_messages` outbox with worker-local state, temporary seat holds, automatic cancellation, KV, Durable Objects, or a queue message. See [`CLOUDFLARE-COMPATIBILITY.md`](CLOUDFLARE-COMPATIBILITY.md#5-database-path).
+- Keep `DATABASE_URL` and all Drizzle/Neon imports on the API side. On Cloudflare they become Worker secrets via `wrangler secret put` / git-ignored `.dev.vars`; never place them in `vars`, Vite build variables, or `apps/web`. [Secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
+- Preserve the local Node/Vite/Hono workflow and `VITE_API_URL=/api`. `cf dev` is an additional `workerd` check, not a replacement; do not assume Node 24 parity. [Local development](https://developers.cloudflare.com/workers/local-development/)
+- Emit structured, sanitized logs. Never log `Cookie`/`Set-Cookie`, guest-link credentials, invitation or reset URLs, recipient details, or raw webhook bodies. Workers Logs on Free are capped at 0.5 GB/day ingestion with 7-day retention from 2026-12-01. [`OPERATIONS.md`](OPERATIONS.md#3-monitoring-with-what-free-actually-provides)
+- Never weaken password hashing to fit the Free 10 ms CPU budget: keep scrypt parameters, salt, and verification intact. Measure the real auth paths first and escalate if the gate fails. [`CLOUDFLARE-COMPATIBILITY.md`](CLOUDFLARE-COMPATIBILITY.md#6-authentication-risk-do-not-weaken-security)
+- Candidate deployment tooling is not installed. Check [`LIBRARIES.md`](LIBRARIES.md#candidate-deployment-tooling-not-installed) before adding anything, and use the source index in [`CLOUDFLARE.md`](CLOUDFLARE.md#official-source-index) for any limit or compatibility claim.

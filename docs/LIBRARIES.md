@@ -267,6 +267,28 @@ Tailwind and shadcn/ui are installed and initialized in `apps/web` (not at the m
 
 ---
 
+## Candidate deployment tooling (not installed)
+
+> **None of the entries below is installed.** B8.0 was research and documentation only: `package.json`, lockfiles, and the quick-reference table above are unchanged. Do not treat this section as an inventory of available packages. Obtain approval and add an entry to the tables above before using any of it.
+
+| Candidate | Role if approved | Why it is not in the inventory today | Source |
+| --- | --- | --- | --- |
+| `cf` CLI | Develop, build, deploy and inspect Workers from a typed `cloudflare.config.ts` | **Not installed** — `cf --version` failed on 2026-12-01. The official skills require `cf` for a project with no Cloudflare configuration; installing it is a tooling decision for a later B8 phase, not a B8.0 change. | [cf get started](https://developers.cloudflare.com/cf/get-started/) |
+| `cf` as a dev dependency | Imports `defineConfig`, `bindings`, `triggers` from `cf/config` in `cloudflare.config.ts` | Would be added by the proposed setup (`npm i -D cf`), not present today. | [Programmatic configuration](https://developers.cloudflare.com/cf/projects/cloudflare-config/) |
+| `@cloudflare/vite-plugin` (proposed by `cf init .`) | Run the Worker in the Workers runtime during Vite development and build Static Assets | Would be a new dev dependency; no source or config uses it yet. | [First Worker from an existing project](https://developers.cloudflare.com/cf/get-started/first-worker/) |
+| `@cloudflare/workers-types` (optional) | TypeScript types for `ExportedHandler`, bindings and `cloudflare:workers` | Would be a new dev dependency; Hono docs mention it as an install requirement for Workers types. | [Hono on Cloudflare Workers](https://hono.dev/docs/getting-started/cloudflare-workers) |
+| `@cloudflare/vitest-plugin` (optional) | Test a Hono Worker with `app.request` in the Workers runtime | Would be a new dev dependency; existing Vitest suites mock `getDb()` and run under Node. | [Hono on Cloudflare Workers](https://hono.dev/docs/getting-started/cloudflare-workers) |
+
+Notes that prevent accidental additions:
+
+- **Do not install Wrangler.** The installed `cloudflare` and `cf-cli` skills state that a project with no `wrangler.jsonc`/`wrangler.json`/`wrangler.toml` and no `cloudflare.config.ts` must use `cf` and must not get a Wrangler config. `npx wrangler tail <name>` and a one-off `npx wrangler secret put <NAME> --name <name>` are the documented exceptions for commands `cf` does not yet support; they do not add Wrangler to the project. [cf-cli skill reference](https://developers.cloudflare.com/cf/wrangler/reference/)
+- `cloudflare:workers` (for `waitUntil`) is a **runtime module**, not an npm package. It needs no installation. [Better Auth Cloudflare guide](https://better-auth.com/docs/guides/cloudflare)
+- Workers Static Assets, Cron Triggers, Hyperdrive bindings, Workers Logs and `*.workers.dev` are **platform features**, not packages. Enabling them is configuration/provisioning, not a dependency change.
+- Do **not** add a Queues SDK, a webhook-verification library, a TCP Postgres driver, or a replacement auth library: the installed `resend` SDK already provides `webhooks.verify()`, `@neondatabase/serverless` + `drizzle-orm/neon-http` is the first database path, and Hyperdrive is a separate decision that would change the driver. [`CLOUDFLARE-COMPATIBILITY.md`](CLOUDFLARE-COMPATIBILITY.md#5-database-path)
+- Cloudflare **skills** are installed at project scope (six of them), but that is not the same as installed packages. See [`SKILLS.md`](SKILLS.md#cloudflare-skills-installed-at-project-scope).
+
+---
+
 ## How libraries map to this project's structure
 
 As stated in [`AGENTS.md`](../AGENTS.md): React + Vite in `apps/web`, a Hono API in `apps/api`, and Neon Postgres behind the API.

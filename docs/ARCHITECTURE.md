@@ -43,6 +43,17 @@ drizzle/      # generated SQL migrations (apps/api)
 
 `apps/web` calls Hono over HTTP. In dev, Vite proxies `/api/*` to `http://localhost:3000` and strips the prefix; set `VITE_API_URL` for other environments (see `apps/web/.env.example`). Booking UI lives in `apps/web/src/pages/bookings` and is imported only through its public `index.ts`.
 
+## Cloudflare deployment reference (B8 — proposed, not approved)
+
+B8.0 researched a Cloudflare **Free-only** target and changed documentation only. No deployment configuration, service, dependency, or application code was added. The current architecture above remains authoritative until a maintainer approves the proposal.
+
+- [`CLOUDFLARE.md`](CLOUDFLARE.md) records the official sources, Free/Paid limits, and quota behavior (verified 2026-12-01).
+- [`CLOUDFLARE-COMPATIBILITY.md`](CLOUDFLARE-COMPATIBILITY.md) gives the per-component verdicts and the unrun verification gates G1–G8.
+- [`DEPLOYMENT.md`](DEPLOYMENT.md) proposes serving the Vite build as Workers Static Assets with the Hono API on `/api/*` from the same Worker, while keeping local Node/Vite development unchanged.
+- [`OPERATIONS.md`](OPERATIONS.md) covers Free quotas, monitoring, the Cron-first outbox drain, and demo vs production boundaries.
+
+The proposal keeps every existing boundary: React reaches Hono over HTTP, `DATABASE_URL` and all Drizzle/Neon code stay on the API side, and `apps/web` never imports server-only modules. Postgres remains the single source of truth for bookings, claims, idempotency keys, constraints, and the encrypted mail outbox. The `cf` CLI, the `cf` dev dependency and the Cloudflare Vite plugin are **candidate tooling, not installed** (see [`LIBRARIES.md`](LIBRARIES.md#candidate-deployment-tooling-not-installed)); Wrangler is deliberately not used because the project has no Wrangler configuration. Six official Cloudflare skills are installed at **project scope** to verify this work (see [`SKILLS.md`](SKILLS.md#cloudflare-skills-installed-at-project-scope)).
+
 ## Frontend routing & server state
 
 `apps/web` uses TanStack Router (file-based) and TanStack Query, loaded via the `tanstack-router` / `tanstack-query` skills.
@@ -55,7 +66,7 @@ drizzle/      # generated SQL migrations (apps/api)
 
 ## Source verification in code review (opensrc)
 
-`opensrc` (installed globally; install with `npm install -g opensrc`) caches dependency source at `~/.opensrc/`. It is the source of truth when reviewing or changing how we call a library — types alone are not enough, read the implementation and the bundled docs.
+`opensrc` (installed globally; install with `npm install -g opensrc`) caches dependency source at `~/.opensrc/`. It is the source of truth when reviewing or changing how we call a library — types alone are not enough, read the implementation and the bundled docs. For deployment and quota claims, the authoritative sources are the official Cloudflare, Neon, Drizzle, Better Auth, Resend, Hono, and Vite documentation indexed in [`CLOUDFLARE.md`](CLOUDFLARE.md#official-source-index) and [`CLOUDFLARE-COMPATIBILITY.md`](CLOUDFLARE-COMPATIBILITY.md#11-official-sources); do not rely on memory or third-party posts for a limit, price, or compatibility claim.
 
 ```powershell
 # Progress goes to stderr, the path to stdout — safe to assign in a subshell.
@@ -76,6 +87,8 @@ Rules:
 - Never edit files under `~/.opensrc/` — it is a read-only cache. Set `OPENSRC_HOME` to override the location.
 
 ## Local development commands
+
+B8.0 adds no command and changes none of the following. `cf dev` (or `wrangler dev` only if a maintainer later chooses a Wrangler project) is a candidate additional check for the proposed Worker entry, not a replacement for the local Node/Vite workflow; it runs in `workerd`, so local Node 24 behavior is not proof of deployed behavior.
 
 Run from each app directory:
 

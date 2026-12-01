@@ -14,7 +14,7 @@ Status follows the [build plan](build-plan.md). Update this file when a slice is
 | B5 | Complete | B5.1 added the read-only guest booking-details page behind the private link and verified that a reference alone reveals no contact details. B5.2 added guest cancellation with an atomic seat release, the two-hour closing instant and an idempotent repeat. B5.3 added staff cancellation with a required reason, recorded actor, showtime-start cutoff and race-safe compare-and-swap. B5.4 added admin showtime cancellation in one transaction with preserved booking history, a booking trigger that arbitrates the confirmation race, and an idempotent repeat; B5.5's race verification was completed with it (guest notification delivery added in B7.2). |
 | B6 | Complete | B6.1 added staff-only paginated booking list, detail and occupancy reads with URL-owned filters and verified them through the browser and isolated database. B6.2 added independent attributed arrival/payment writes and the showtime-start no-show rule with a storage CAS. B6.3 added a durable staff activity log with actor/name, time and outcome for significant booking, showtime, delivery and staff-access changes, a staff-only read API and an Arabic RTL browser page. |
 | B7 | Complete | B7.1 added the durable encrypted mail queue, the explicit Resend adapter and Arabic confirmation/invitation/reset templates; B7.2 added per-guest showtime-cancellation notices with durable encrypted delivery outcomes; B7.3 added the staff delivery-status projection, resend of the same unexpired link with truthful audit outcomes, and a signature-verified `email.delivered` webhook that stamps `delivered_at` once. |
-| B8 | Planned | End-to-end release verification, deployment, monitoring, and recovery. |
+| B8 | Research complete; implementation planned | B8.0 (2026-12-01) researched the Cloudflare Free Tier and updated documentation only. The proposed Cloudflare D8 decision and B8.1–B8.8 are unapproved and unstarted; no service, dependency, code, or deployment changed. |
 
 ## Evidence
 
@@ -981,6 +981,55 @@ No `db:generate` was needed: the webhook writes the existing nullable `delivered
 
 **Evidence files:** `.booking-work/evidence/b7-3/` holds `stub-api.mjs`, `delivery-ar.png`, `delivery-ar-a11y.json` (axe 4.12.1, **0 violations, 0 incomplete, 31 passes**) and the copied verify/test logs. `apps/web/test-results/` is transient and is not a handoff artifact.
 
+## B8.0 — Cloudflare Free Tier research and documentation (2026-12-01)
+
+**Scope:** research and documentation only. No application code, dependency, Wrangler configuration, service provisioning, migration, or deployment was changed. No task other than B8.0 is marked complete. Historical B0–B7 evidence is untouched; earlier entries that mention Render are historical records of the original D8 decision and are deliberately not rewritten.
+
+**Method:** official Cloudflare, Hono, Vite, Neon, Drizzle, Better Auth and Resend documentation fetched on **2026-12-01**, plus the pinned installed package source (`drizzle-orm@0.45.4`, `better-auth@1.7.27`, `resend@6.41.0`). Community posts and stale tutorials were excluded from cited findings and recorded as source conflicts instead.
+
+**Documentation produced:**
+
+| File | Change |
+| --- | --- |
+| [`CLOUDFLARE.md`](CLOUDFLARE.md) | New: Free/Paid limits, quota behavior, service map, official source index, unresolved questions. |
+| [`CLOUDFLARE-COMPATIBILITY.md`](CLOUDFLARE-COMPATIBILITY.md) | New: component verdicts, auth CPU risk, Cron vs Queues, gates G1–G8, source conflicts, sources. |
+| [`DEPLOYMENT.md`](DEPLOYMENT.md) | New: proposed same-origin Worker architecture, candidate configuration, secrets, local workflow, demo vs production, maintainer decisions. |
+| [`OPERATIONS.md`](OPERATIONS.md) | New: Free cost matrix, quota exhaustion, monitoring, scheduled drain, incident outlines, backup/retention boundary. |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | Added Cloudflare deployment reference; no change to existing boundaries or commands. |
+| [`build-plan.md`](build-plan.md) | D8 replaced by a **proposed** Cloudflare decision; B8 restructured into B8.0–B8.8. |
+| [`code-standards.md`](code-standards.md) | Added proposed deployment/configuration standards. |
+| [`LIBRARIES.md`](LIBRARIES.md) | Added "Candidate deployment tooling (not installed)". |
+| [`SKILLS.md`](SKILLS.md) | Added "Proposed, not available skills" (correct at the time; superseded by the follow-up section below — six skills installed at project scope). |
+| [`WORKFLOW.md`](WORKFLOW.md) | Added B8 research and deployment workflow rules. |
+| This tracker | B8 status, this section, and the next action below. |
+
+**Research artifacts (durable evidence):** raw notes under `research_notes/Cloudflare Free Tier deployment research/` (`workers-runtime-assets.md`, `free-tier-scheduling.md`, `neon-hyperdrive-drizzle.md`, `auth-and-email.md`) and the consolidated report at `reports/Cloudflare Free Tier deployment research.md`. No browser or live-database check applies to B8.0 because nothing executable changed; this is the explicit reason recorded in place of browser evidence.
+
+**Key findings:**
+
+- Free Workers: 100,000 requests/day (00:00 UTC reset), 10 ms CPU per request and Cron invocation, 128 MB per isolate, 50 subrequests, 6 waiting connections. Exhaustion yields Error 1027 (requests) or 1102 (CPU/memory); no automatic upgrade. [CLOUDFLARE.md](CLOUDFLARE.md#what-happens-at-the-limits)
+- Static Assets can serve the Vite `dist/` with `not_found_handling: "single-page-application"` and `run_worker_first: ["/api/*"]` for same-origin Hono; matching API paths consume Worker invocations. [CLOUDFLARE-COMPATIBILITY.md](CLOUDFLARE-COMPATIBILITY.md#4-static-assets-and-same-origin-routing)
+- Neon HTTP + `drizzle-orm/neon-http` remains the first database path; `db.batch()` is one non-interactive Postgres transaction. Hyperdrive is a **separate decision** requiring native drivers and a direct connection string. Postgres invariants are unchanged. [CLOUDFLARE-COMPATIBILITY.md](CLOUDFLARE-COMPATIBILITY.md#5-database-path)
+- Better Auth 1.7.27 selects native `node:crypto` scrypt, but the Free 10 ms CPU budget remains an open risk for sign-in/invitation/reset. Do not lower password cost; gate G3 decides. [CLOUDFLARE-COMPATIBILITY.md](CLOUDFLARE-COMPATIBILITY.md#6-authentication-risk-do-not-weaken-security)
+- Cron Triggers (5/account, UTC, 10 ms CPU) are the primary outbox drain; Queues on Free (10k operations/day, 24 h retention) is optional secondary plumbing. `waitUntil()` is not durable. [OPERATIONS.md](OPERATIONS.md#4-scheduled-work-cron-before-queues)
+- Workers Logs on Free changed on 2026-12-01 to 0.5 GB/day ingestion and 7-day retention; Logpush is Paid-only. Rollback restores a Worker version, not data. [OPERATIONS.md](OPERATIONS.md#3-monitoring-with-what-free-actually-provides)
+
+**Decisions requiring maintainer approval (none granted):** the proposed Cloudflare D8 decision; demo target on `*.workers.dev`; Resend sender approach (test sender to account owner only or a verified domain owned by the venue); the escalation path if the auth CPU gate fails; and any future tooling/dependency addition.
+
+**Verification gates:** G1–G8 are defined but **unrun**. No phase B8.1–B8.8 has started.
+
+## B8.0 follow-up — project-scope Cloudflare skills and `cf` decision (2026-12-01)
+
+After the B8.0 documentation pass, six official skills were installed **at project scope only** (no `-g`) from [`cloudflare/skills`](https://github.com/cloudflare/skills): `cloudflare`, `cf-cli`, `frameworks-on-cloudflare`, `workers-best-practices`, `workers-development`, and `workers-profiling`. They live under `.agents/skills/<name>/`, are linked for OpenCode, and are recorded with commit and content hash in `skills-lock.json`. No package, script, application code, or Cloudflare resource was added; `cf --version` still fails, so the `cf` CLI is candidate tooling.
+
+Applying the `cloudflare` and `cf-cli` skills changed one engineering decision in the proposal: because this repository has no `wrangler.jsonc`/`wrangler.json`/`wrangler.toml` and no `cloudflare.config.ts`, the official guidance requires **`cf`**, and forbids installing Wrangler or creating a Wrangler config. Consequently:
+
+- [`DEPLOYMENT.md`](DEPLOYMENT.md#3-proposed-configuration-not-created) now proposes `cloudflare.config.ts` with `defineConfig`, `bindings.secret()`, `triggers.scheduled({ schedule })`, `runWorkerFirst`, and `observability.traces.enabled`. It no longer proposes `wrangler.jsonc` or `assets.directory` (a `cf` project takes asset source from the Vite build output).
+- [`CLOUDFLARE-COMPATIBILITY.md`](CLOUDFLARE-COMPATIBILITY.md#4-static-assets-and-same-origin-routing) records the CLI-specific field mapping. Gates G1–G8 remain unrun.
+- [`LIBRARIES.md`](LIBRARIES.md#candidate-deployment-tooling-not-installed), [`SKILLS.md`](SKILLS.md#cloudflare-skills-installed-at-project-scope), [`ARCHITECTURE.md`](ARCHITECTURE.md), [`WORKFLOW.md`](WORKFLOW.md), and [`CLOUDFLARE.md`](CLOUDFLARE.md) were updated to match.
+
+Historical B0–B7 evidence and the B8.0 research notes/report are unchanged. No verification gate was executed during skill installation.
+
 ## Next action
 
-Start **B8** in the [release checklist](build-plan.md#b8--release-and-operations): configure the same-origin Node 24 deployment on Render with separate databases, runtime secrets and the verified sender; rehearse migrations, backup and restore; then run the full journey in a release-like environment and confirm the D7 guest-contact retention setting with the venue owner.
+Obtain maintainer approval for the proposed Cloudflare D8 decision, the **`cf`-only CLI** choice, and the B8.1 demo boundaries, then begin **B8.1** in the [restructured release checklist](build-plan.md#b8--release-and-operations-cloudflare-free-proposed). Do not provision services, deploy, or change application code before that decision.

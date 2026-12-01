@@ -15,6 +15,12 @@ The agent loads a skill automatically when the task matches the **description** 
 | Skill | When to use it (short version) |
 | --- | --- |
 | `agent-browser` | Any browser interaction: open a page, fill a form, click a button, take a screenshot, scrape data, or test a web/Electron app (VS Code, Slack, ...). |
+| `cloudflare` | Choose Cloudflare products and the right CLI; routes to product-specific skills and current docs. |
+| `cf-cli` | Find and run Cloudflare `cf` commands, `cf cli search`, `cf schema`, dry-runs, and choose between `cf` and Wrangler. |
+| `frameworks-on-cloudflare` | Deploy a React/Vite SPA plus Hono on Workers Static Assets. |
+| `workers-best-practices` | Review or author Workers code and configuration against current documented practices. |
+| `workers-development` | Local `cf dev` debugging, Local Explorer traces and binding data. |
+| `workers-profiling` | Profile CPU and memory of a deployed Worker — used for gate G3. |
 | `drizzle` | Writing or changing Drizzle schemas and queries: tables, indexes, relations, joins, inferred types. |
 | `feature-sliced-design` | Organizing frontend structure per FSD v2.1: layers, slices, public APIs, import boundaries, moving code between layers. |
 | `hono` | Building Hono apps: routing, middleware, validation, JSX, and testing with Hono CLI. |
@@ -287,8 +293,28 @@ As stated in [`AGENTS.md`](../AGENTS.md): React + Vite in `apps/web`, a Hono API
 | UI component systems | `shadcn`, `tailwind-design-system` — installed in `apps/web` (Tailwind v4 + base/nova) |
 | Handoff and workflow | `takeover-booking-work` for checkpoints, `review-booking-workflow` for retrospectives, `deliver-booking-pr` for PR/CI |
 | Library usage review | `opensrc` (a tool, not a skill — see the next section) |
+| Cloudflare deployment research and review | `cloudflare`, `cf-cli`, `frameworks-on-cloudflare`, `workers-best-practices`, `workers-development`, `workers-profiling` — installed at project scope; use `cf` because the project has no Wrangler config |
 
 `hono-jsx` and `hono-void` are **not used in the current setup**; they load only if the frontend switches from React to `hono/jsx` or we adopt Void. `tanstack-cli` and `tanstack-config` are also unused because we are not scaffolding TanStack Start or publishing a package. `shadcn` and `tailwind-design-system` are now active in `apps/web` — their packages are in `apps/web/package.json` and `components.json` exists. The three `vercel-*` skills are reference guidance, not a mandate to change stack: Next.js/SWR-specific rules do not apply here and this project's conventions in [`AGENTS.md`](../AGENTS.md) and [`LIBRARIES.md`](LIBRARIES.md) take precedence.
+
+---
+
+## Cloudflare skills (installed at project scope)
+
+These six skills were installed from the official [`cloudflare/skills`](https://github.com/cloudflare/skills) repository **at project scope only** (no `-g`): files live in `.agents/skills/<name>/` and are linked for OpenCode. They are recorded with commit and content hash in [`skills-lock.json`](../skills-lock.json). They are available to this project; nothing was installed globally.
+
+| Skill | Use it for |
+| --- | --- |
+| `cloudflare` | Product selection and the CLI decision. It states that a project with no Cloudflare configuration uses `cf`, not Wrangler. |
+| `cf-cli` | Finding verified `cf` commands (`cf cli search`, `cf schema`, `--dry-run`), sign-in, and the Wrangler-to-`cf` mapping. |
+| `frameworks-on-cloudflare` | React/Vite SPA + Hono on Workers Static Assets; directs to the Hono and React Workers guides. |
+| `workers-best-practices` | Reviewing Workers code/config: compatibility dates, structured logging, traces, secrets, placement, and anti-patterns. |
+| `workers-development` | Local `cf dev` debugging and Local Explorer traces/logs. |
+| `workers-profiling` | CPU/heap profiling of a deployed Worker for gate G3. |
+
+**Deliberately not installed:** `wrangler` — both the `cloudflare` and `cf-cli` skills say **do not install Wrangler or create a Wrangler configuration** in a project that has no `wrangler.jsonc`/`wrangler.json`/`wrangler.toml` and no `cloudflare.config.ts`. The other Cloudflare skills (Containers, Durable Objects, Agents SDK, Sandbox, Cloudflare One, Turnstile, Basin, K2, Flagship, Artifacts) do not serve B8 and were not installed. The `cf` CLI itself is **not installed** (`cf --version` failed on 2026-12-01); it is candidate tooling, not an available command. See [`LIBRARIES.md`](LIBRARIES.md#candidate-deployment-tooling-not-installed).
+
+These skills reinforce the B8 rules already documented: prefer retrieval over pre-trained knowledge, check current docs for limits/prices, use one CLI per project, and never weaken booking invariants or password security to fit a platform limit. The official source index remains in [`CLOUDFLARE.md`](CLOUDFLARE.md#official-source-index) and the verification gates in [`CLOUDFLARE-COMPATIBILITY.md`](CLOUDFLARE-COMPATIBILITY.md#9-required-verification-gates).
 
 ---
 
