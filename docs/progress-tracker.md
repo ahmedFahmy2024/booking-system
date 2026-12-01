@@ -14,7 +14,7 @@ Status follows the [build plan](build-plan.md). Update this file when a slice is
 | B5 | Complete | B5.1 added the read-only guest booking-details page behind the private link and verified that a reference alone reveals no contact details. B5.2 added guest cancellation with an atomic seat release, the two-hour closing instant and an idempotent repeat. B5.3 added staff cancellation with a required reason, recorded actor, showtime-start cutoff and race-safe compare-and-swap. B5.4 added admin showtime cancellation in one transaction with preserved booking history, a booking trigger that arbitrates the confirmation race, and an idempotent repeat; B5.5's race verification was completed with it (guest notification delivery added in B7.2). |
 | B6 | Complete | B6.1 added staff-only paginated booking list, detail and occupancy reads with URL-owned filters and verified them through the browser and isolated database. B6.2 added independent attributed arrival/payment writes and the showtime-start no-show rule with a storage CAS. B6.3 added a durable staff activity log with actor/name, time and outcome for significant booking, showtime, delivery and staff-access changes, a staff-only read API and an Arabic RTL browser page. |
 | B7 | Complete | B7.1 added the durable encrypted mail queue, the explicit Resend adapter and Arabic confirmation/invitation/reset templates; B7.2 added per-guest showtime-cancellation notices with durable encrypted delivery outcomes; B7.3 added the staff delivery-status projection, resend of the same unexpired link with truthful audit outcomes, and a signature-verified `email.delivered` webhook that stamps `delivered_at` once. |
-| B8 | Research complete; implementation planned | B8.0 (2026-12-01) researched the Cloudflare Free Tier and updated documentation only. The proposed Cloudflare D8 decision and B8.1–B8.8 are unapproved and unstarted; no service, dependency, code, or deployment changed. |
+| B8 | Research and decisions complete; implementation planned | B8.0 (2026-12-01) researched the Cloudflare Free Tier and updated documentation only. B8.1 (2026-12-01) prepared the D8 decision package and the maintainer **approved all five decisions**; no service, dependency, code, or deployment changed. B8.2–B8.8 remain unstarted and gates G1–G8 are unrun. |
 
 ## Evidence
 
@@ -1030,6 +1030,103 @@ Applying the `cloudflare` and `cf-cli` skills changed one engineering decision i
 
 Historical B0–B7 evidence and the B8.0 research notes/report are unchanged. No verification gate was executed during skill installation.
 
+## B8.1 — D8 decisions approved by maintainer (2026-12-01)
+
+**Status: `approved` on 2026-12-01.** Scope: decisions only, no implementation.
+The maintainer replied "موافق على الاقتراحات", accepting all five proposed
+resolutions. The signed decisions, the `awaited`/`approved` record, the date and
+the escalation path are in
+[`.booking-work/handoffs/b8-1-decisions.md`](../.booking-work/handoffs/b8-1-decisions.md).
+
+| # | Decision | Status |
+| --- | --- | --- |
+| 1 | Adopt proposed D8 (Cloudflare Free, Workers Static Assets + Hono same origin, workers.dev demo) instead of Render | `approved` |
+| 2 | `cf`-only CLI, no Wrangler; allow `cf`, the `cf` dev dependency and `@cloudflare/vite-plugin` in **B8.2 only** | `approved` |
+| 3 | Demo boundary: workers.dev, isolated `booking_system_test`, `onboarding@resend.dev` to the account owner only, or a venue-owned verified domain if supplied and authorized | `approved` |
+| 4 | G3 failure → stop and escalate; no scrypt parameter reduction and no disabled password verification | `approved` |
+| 5 | G1–G8 unrun; B8.2 blocked until approval | `approved` |
+
+Approved scope in detail: Cloudflare Free D8 with Workers Static Assets + Hono on
+one `*.workers.dev` origin instead of Render; `cf` only (no Wrangler or Wrangler
+config), with `cf`, its dev dependency and `@cloudflare/vite-plugin` permitted in
+B8.2 only; demo use of isolated `booking_system_test` and `onboarding@resend.dev`
+to the account owner only (no venue-owned verified domain was supplied); stop and
+escalate if G3 fails, with no scrypt parameter reduction or disabled password
+verification; and confirmation that G1–G8 are unrun.
+
+Acceptance criteria were written before any edit, in the format starting state →
+action → expected result → evidence, with a failure/retry case each; see AC1–AC6 in
+the checkpoint. Preserved invariants: Postgres as the only source of truth, atomic
+seat claims, idempotency, the stored constraints and cutoffs, the encrypted mail
+outbox, no temporary holds, no automatic cancellation, and no change to D1–D7.
+
+**No browser or live-database check applies and no evidence is claimed:** this task
+changes only the checkpoint and two documentation sections; no application code,
+package, Cloudflare resource, migration or deployment changed. The maintainer's
+approval message is the decision evidence, not a technical verification artifact.
+No `cf` command was run, so no `cf cli search`/`--dry-run` verification was needed
+in B8.1; any later command must be verified before use. Gates G1–G8 remain
+**unrun**, and there is no `.booking-work/evidence/b8.1/` directory. Historical
+B0–B7 evidence and B8.0 research notes/report are untouched.
+
+**Original stop message: B8.2 محجوب حتى الموافقة.** The maintainer's approval
+satisfied that condition on 2026-12-01; B8.1 is now checked in `build-plan.md`.
+B8.2 started after that signature; see the next section.
+
+## B8.2 — Worker entry and same-origin routing (started 2026-12-01)
+
+**Status: in progress; gate G1 not passed.** Acceptance criteria (AC1–AC5) were
+written before any B8.2 implementation edit in
+[`.booking-work/handoffs/b8-2-worker-routing.md`](../.booking-work/handoffs/b8-2-worker-routing.md).
+Boundaries preserved: Postgres is still the only source of truth; no booking
+write, no temporary hold, no automatic cancellation, no weaker hashing and no
+D1–D7 change; cf only, no Wrangler config or dependency.
+
+**Local scaffold completed:**
+- `apps/api/src/worker.ts`: Hono entry. `/api/health` is answered locally without
+  a database; `/api/auth/*` is passed through unchanged; other `/api/*` paths are
+  rewritten to the existing app routes (matching the Vite dev proxy); `/webhooks/*`
+  reaches the app; non-API paths return 404 so Static Assets own them.
+- `apps/api/src/worker.test.ts`: five routing cases, including a POST body.
+- `apps/web/cloudflare.config.ts`: cf-only `defineConfig`, compatibility date
+  2026-12-01, `notFoundHandling: 'single-page-application'`,
+  `runWorkerFirst: ['/api/*', '/webhooks/*']`, `workersDev`, logs and traces.
+  Secrets and the Cron trigger are deliberately deferred to later B8 phases.
+- `apps/web/vite.config.ts`: `@cloudflare/vite-plugin@2.0.0-rc.7` added after the
+  framework plugins; `apps/web/package.json`/lockfile add pinned `cf@1.0.0-rc.7`
+  and the plugin as dev dependencies; a `deploy` script was added but not run.
+- `.gitignore`: `.cloudflare/`, `.dev.vars*`, `.wrangler/`.
+
+**Verification completed (durable files):**
+- `npm --prefix apps/api run verify` green — 248 tests in 22 files (baseline 243
+  in 21), lint/typecheck/build clean;
+  `.booking-work/evidence/b8.2/api-verify.log`.
+- `npm --prefix apps/web run verify` green — 139 tests in 28 files and the three
+  pre-existing advisory fast-refresh warnings;
+  `.booking-work/evidence/b8.2/web-verify.log`.
+- `cf cli search` verified the deploy command and `cf deploy --dry-run` built and
+  validated the Worker plus 49 asset files without credentials or upload:
+  `.booking-work/evidence/b8.2/cf-cli-search.log`,
+  `.booking-work/evidence/b8.2/cf-deploy-dry-run.log`. The output config records
+  `runWorkerFirst: ["/api/*","/webhooks/*"]`.
+- Local `cf dev` HTTP check: `/api/health` 200 JSON, `/` and `/films/42` 200 HTML
+  with `lang="ar-EG" dir="rtl"`, `/api/films` reached Hono and returned 500
+  `text/plain` because no `DATABASE_URL` was supplied locally:
+  `.booking-work/evidence/b8.2/local-dev-routing.txt`.
+
+**Blocked — no deployed G1 evidence:** `cf` auth is unavailable
+(`CLOUDFLARE_API_TOKEN` unset and no interactive sign-in was performed), and the
+installed Node v24.19.0 is below the declared `cf@1.0.0-rc.7` engine range
+`^24.22.0`, although `cf` ran with an engine warning. No `cf deploy`, provisioning
+or account-changing command was executed. Therefore there is no deployed URL,
+browser screenshot or Workers Logs excerpt, gate **G1 remains unrun**, and B8.2
+is **not complete**. The dry run and local HTTP check are not substitutes for
+deployed evidence. B8.3–B8.8 remain unstarted.
+
 ## Next action
 
-Obtain maintainer approval for the proposed Cloudflare D8 decision, the **`cf`-only CLI** choice, and the B8.1 demo boundaries, then begin **B8.1** in the [restructured release checklist](build-plan.md#b8--release-and-operations-cloudflare-free-proposed). Do not provision services, deploy, or change application code before that decision.
+Provide Cloudflare authentication (`CLOUDFLARE_API_TOKEN` or a completed
+`cf auth login`) and a Node version satisfying `cf`'s engine requirement, then
+deploy the demo Worker, capture the G1 browser/logs evidence under
+`.booking-work/evidence/b8.2/` and only then mark B8.2 complete. Do not lower
+booking rules or password security to work around a platform limit.

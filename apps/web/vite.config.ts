@@ -1,4 +1,5 @@
 import { fileURLToPath, URL } from 'node:url'
+import { cloudflare } from '@cloudflare/vite-plugin'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { devtools } from '@tanstack/devtools-vite'
@@ -23,6 +24,9 @@ export default defineConfig({
     react(),
     tailwindcss(),
     devtools(),
+    // B8.2: runs the Worker in the Workers runtime locally and builds it
+    // alongside the client assets. Local Node development commands stay intact.
+    cloudflare({ viteEnvironment: { name: 'worker' } }),
   ],
   resolve: {
     alias: {

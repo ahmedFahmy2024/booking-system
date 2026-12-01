@@ -45,6 +45,8 @@ Versions were taken from `package.json` when this file was written. For exact li
 | `@vitejs/plugin-react` | 6.1.2 | web (dev) | React and Fast Refresh support in Vite. |
 | `@tanstack/router-plugin` | 1.169.0 | web (dev) | Generating routes and `routeTree.gen.ts`. |
 | `@tanstack/devtools*` | 0.8.7–5.108.2 (see §8) | web (dev) | Devtools panels for Query and Router. |
+| `cf` | 1.0.0-rc.7 | web (dev) | cf-only CLI for typed `cloudflare.config.ts`, Worker build and deploy. |
+| `@cloudflare/vite-plugin` | 2.0.0-rc.7 | web (dev) | Runs the Worker in the Workers runtime during Vite dev and build. |
 | `typescript` | ~7.0.2 / 7.0.2 | web + api (dev) | Types and typechecking for all code. |
 | `oxlint` | 1.90.0 / 1.94.0 | web + api (dev) | Linting instead of ESLint. |
 | `react-doctor` | 0.9.23 | web (dev) | Advisory static review for React changes. See the [development workflow](WORKFLOW.md). |
@@ -269,13 +271,18 @@ Tailwind and shadcn/ui are installed and initialized in `apps/web` (not at the m
 
 ## Candidate deployment tooling (not installed)
 
-> **None of the entries below is installed.** B8.0 was research and documentation only: `package.json`, lockfiles, and the quick-reference table above are unchanged. Do not treat this section as an inventory of available packages. Obtain approval and add an entry to the tables above before using any of it.
+> **B8.2 installed the three approved tooling entries below** (`cf`, `cf` as a
+> dev dependency, and `@cloudflare/vite-plugin`) in `apps/web`; versions are
+> pinned and recorded in the quick-reference table above. B8.0 was research only.
+> The remaining optional entries are still candidates: obtain approval and add
+> them to the tables above before using them. No Wrangler package or config was
+> added.
 
 | Candidate | Role if approved | Why it is not in the inventory today | Source |
 | --- | --- | --- | --- |
-| `cf` CLI | Develop, build, deploy and inspect Workers from a typed `cloudflare.config.ts` | **Not installed** — `cf --version` failed on 2026-12-01. The official skills require `cf` for a project with no Cloudflare configuration; installing it is a tooling decision for a later B8 phase, not a B8.0 change. | [cf get started](https://developers.cloudflare.com/cf/get-started/) |
-| `cf` as a dev dependency | Imports `defineConfig`, `bindings`, `triggers` from `cf/config` in `cloudflare.config.ts` | Would be added by the proposed setup (`npm i -D cf`), not present today. | [Programmatic configuration](https://developers.cloudflare.com/cf/projects/cloudflare-config/) |
-| `@cloudflare/vite-plugin` (proposed by `cf init .`) | Run the Worker in the Workers runtime during Vite development and build Static Assets | Would be a new dev dependency; no source or config uses it yet. | [First Worker from an existing project](https://developers.cloudflare.com/cf/get-started/first-worker/) |
+| `cf` CLI | Develop, build, deploy and inspect Workers from a typed `cloudflare.config.ts` | **Installed 2026-12-01 in B8.2** as a pinned dev dependency in `apps/web` (`cf@1.0.0-rc.7`). It runs with an engine warning on Node v24.19.0 (declared `^24.22.0`); `cf cli search` and `cf deploy --dry-run` were verified. No deploy was performed. | [cf get started](https://developers.cloudflare.com/cf/get-started/) |
+| `cf` as a dev dependency | Imports `defineConfig`, `bindings`, `triggers` from `cf/config` in `cloudflare.config.ts` | **Installed 2026-12-01 in B8.2**; `apps/web/cloudflare.config.ts` uses `defineConfig`. | [Programmatic configuration](https://developers.cloudflare.com/cf/projects/cloudflare-config/) |
+| `@cloudflare/vite-plugin` | Run the Worker in the Workers runtime during Vite development and build Static Assets | **Installed 2026-12-01 in B8.2** as a pinned dev dependency (`2.0.0-rc.7`) and wired into `apps/web/vite.config.ts`. | [First Worker from an existing project](https://developers.cloudflare.com/cf/get-started/first-worker/) |
 | `@cloudflare/workers-types` (optional) | TypeScript types for `ExportedHandler`, bindings and `cloudflare:workers` | Would be a new dev dependency; Hono docs mention it as an install requirement for Workers types. | [Hono on Cloudflare Workers](https://hono.dev/docs/getting-started/cloudflare-workers) |
 | `@cloudflare/vitest-plugin` (optional) | Test a Hono Worker with `app.request` in the Workers runtime | Would be a new dev dependency; existing Vitest suites mock `getDb()` and run under Node. | [Hono on Cloudflare Workers](https://hono.dev/docs/getting-started/cloudflare-workers) |
 

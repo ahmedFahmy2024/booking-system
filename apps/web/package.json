@@ -14,7 +14,8 @@
     "test:ui": "playwright test --config playwright.ui.config.ts",
     "typecheck": "tsc -b",
     "verify": "npm run lint && npm run typecheck && npm test && npm run build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "deploy": "cf deploy"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
@@ -40,6 +41,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@cloudflare/vite-plugin": "2.0.0-rc.7",
     "@playwright/test": "^1.65.1",
     "@tanstack/devtools": "^0.17.0",
     "@tanstack/devtools-vite": "^0.8.7",
@@ -52,6 +54,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.2",
+    "cf": "1.0.0-rc.7",
     "jsdom": "^31.0.1",
     "oxlint": "^1.90.0",
     "react-doctor": "0.9.23",
