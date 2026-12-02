@@ -95,7 +95,7 @@ test('selects seats by keyboard and confirms them through the API', async ({ pag
   await expect(confirmation.getByText('Auditorium Hall 1')).toBeVisible()
   await expect(confirmation.getByText('A1, A2', { exact: true })).toBeVisible()
   await expect(confirmation.getByText('Pay at the cinema when you arrive.')).toBeVisible()
-  await expect(confirmation.getByText(/We emailed a private link/)).toContainText('guest@example.com')
+  await expect(confirmation.getByText(/Booking email/)).toContainText('guest@example.com')
   await expect(page.getByRole('button', { name: 'Confirm selection' })).toHaveCount(0)
 })
 

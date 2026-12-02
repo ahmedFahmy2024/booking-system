@@ -53,6 +53,6 @@ export default {
   confirmUnitPrice: 'Price per seat',
   confirmTotal: 'Total',
   venuePayment: 'Pay at the cinema when you arrive.',
-  privateLinkEmailed: 'We emailed a private link for managing your booking to {{email}}.',
+  confirmationContact: 'Booking email: {{email}}. Keep your booking reference in case your private link does not arrive.',
   confirmSelection: 'Confirm selection',
 } as const

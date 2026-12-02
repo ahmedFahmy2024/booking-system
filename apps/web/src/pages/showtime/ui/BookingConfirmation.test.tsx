@@ -37,7 +37,7 @@ describe('BookingConfirmation', () => {
     expect(status.textContent).toContain(booking.reference)
     expect(status.textContent).toContain(formatEgp(booking.totalPiastres, 'ar-EG'))
     expect(screen.getByText('ادفع المبلغ في المقر عند حضورك العرض.')).toBeDefined()
-    expect(screen.getByText(/أرسلنا رابطًا خاصًا/).textContent).toContain(booking.customerEmail)
+    expect(screen.getByText(/البريد المسجّل للحجز/).textContent).toContain(booking.customerEmail)
   })
 
   it('never renders the private guest credential or a verifier', () => {

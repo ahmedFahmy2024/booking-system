@@ -51,7 +51,7 @@ export function BookingConfirmation({ booking }: { booking: ConfirmedBooking }) 
           <dd className="font-medium">{formatEgp(booking.totalPiastres, locale)}</dd>
         </dl>
         <p>{t('venuePayment')}</p>
-        <p className="text-muted-foreground">{t('privateLinkEmailed', { email: booking.customerEmail })}</p>
+        <p className="text-muted-foreground">{t('confirmationContact', { email: booking.customerEmail })}</p>
       </CardContent>
     </Card>
   )

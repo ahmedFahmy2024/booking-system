@@ -14,7 +14,7 @@ Status follows the [build plan](build-plan.md). Update this file when a slice is
 | B5 | Complete | B5.1 added the read-only guest booking-details page behind the private link and verified that a reference alone reveals no contact details. B5.2 added guest cancellation with an atomic seat release, the two-hour closing instant and an idempotent repeat. B5.3 added staff cancellation with a required reason, recorded actor, showtime-start cutoff and race-safe compare-and-swap. B5.4 added admin showtime cancellation in one transaction with preserved booking history, a booking trigger that arbitrates the confirmation race, and an idempotent repeat; B5.5's race verification was completed with it (guest notification delivery added in B7.2). |
 | B6 | Complete | B6.1 added staff-only paginated booking list, detail and occupancy reads with URL-owned filters and verified them through the browser and isolated database. B6.2 added independent attributed arrival/payment writes and the showtime-start no-show rule with a storage CAS. B6.3 added a durable staff activity log with actor/name, time and outcome for significant booking, showtime, delivery and staff-access changes, a staff-only read API and an Arabic RTL browser page. |
 | B7 | Complete | B7.1 added the durable encrypted mail queue, the explicit Resend adapter and Arabic confirmation/invitation/reset templates; B7.2 added per-guest showtime-cancellation notices with durable encrypted delivery outcomes; B7.3 added the staff delivery-status projection, resend of the same unexpired link with truthful audit outcomes, and a signature-verified `email.delivered` webhook that stamps `delivered_at` once. |
-| B8 | Research and decisions complete; implementation planned | B8.0 (2026-12-01) researched the Cloudflare Free Tier and updated documentation only. B8.1 (2026-12-01) prepared the D8 decision package and the maintainer **approved all five decisions**; no service, dependency, code, or deployment changed. B8.2–B8.8 remain unstarted and gates G1–G8 are unrun. |
+| B8 | Research, decisions and first deployment complete | B8.0 (2026-12-01) researched the Cloudflare Free Tier and updated documentation only. B8.1 (2026-12-01) recorded maintainer approval of all five D8 decisions. B8.2 (2026-12-01) added the Worker entry and cf-only config, deployed the `*.workers.dev` demo and passed gate **G1** with durable browser/log evidence. Gates G2–G8 are unrun; B8.3–B8.8 remain unstarted. |
 
 ## Evidence
 
@@ -1073,9 +1073,9 @@ B0–B7 evidence and B8.0 research notes/report are untouched.
 satisfied that condition on 2026-12-01; B8.1 is now checked in `build-plan.md`.
 B8.2 started after that signature; see the next section.
 
-## B8.2 — Worker entry and same-origin routing (started 2026-12-01)
+## B8.2 — Worker entry and same-origin routing (completed 2026-12-01)
 
-**Status: in progress; gate G1 not passed.** Acceptance criteria (AC1–AC5) were
+**Status: complete; gate G1 passed on the deployed demo origin.** Acceptance criteria (AC1–AC5) were
 written before any B8.2 implementation edit in
 [`.booking-work/handoffs/b8-2-worker-routing.md`](../.booking-work/handoffs/b8-2-worker-routing.md).
 Boundaries preserved: Postgres is still the only source of truth; no booking
@@ -1094,7 +1094,7 @@ D1–D7 change; cf only, no Wrangler config or dependency.
   Secrets and the Cron trigger are deliberately deferred to later B8 phases.
 - `apps/web/vite.config.ts`: `@cloudflare/vite-plugin@2.0.0-rc.7` added after the
   framework plugins; `apps/web/package.json`/lockfile add pinned `cf@1.0.0-rc.7`
-  and the plugin as dev dependencies; a `deploy` script was added but not run.
+  and the plugin as dev dependencies; the `deploy` script was added and used.
 - `.gitignore`: `.cloudflare/`, `.dev.vars*`, `.wrangler/`.
 
 **Verification completed (durable files):**
@@ -1114,19 +1114,37 @@ D1–D7 change; cf only, no Wrangler config or dependency.
   `text/plain` because no `DATABASE_URL` was supplied locally:
   `.booking-work/evidence/b8.2/local-dev-routing.txt`.
 
-**Blocked — no deployed G1 evidence:** `cf` auth is unavailable
-(`CLOUDFLARE_API_TOKEN` unset and no interactive sign-in was performed), and the
-installed Node v24.19.0 is below the declared `cf@1.0.0-rc.7` engine range
-`^24.22.0`, although `cf` ran with an engine warning. No `cf deploy`, provisioning
-or account-changing command was executed. Therefore there is no deployed URL,
-browser screenshot or Workers Logs excerpt, gate **G1 remains unrun**, and B8.2
-is **not complete**. The dry run and local HTTP check are not substitutes for
-deployed evidence. B8.3–B8.8 remain unstarted.
+**Deployed and G1 passed:** after the maintainer completed `cf auth login`,
+`npx cf deploy` created the Worker `cinema-booking` and deployed the Vite assets
+to `https://cinema-booking.ahmedmewans2030.workers.dev` (version
+`d78a5069-d8a9-4031-8400-dd80354ece08`). `cf-deploy.log` records the upload.
+The Chromium check and sanitized Workers Logs excerpt are in
+`.booking-work/evidence/b8.2/g1-evidence.md` with `g1-root.jpeg` and
+`g1-deep-link.jpeg`: the SPA shell renders in Arabic RTL on `/` and
+`/showtimes/42`; `/api/health` returns Hono JSON; `/api/does-not-exist` returns
+`text/plain`, not `index.html`; no credential, token or private link appears in
+a URL, query string, console message or log. Gate **G1 is passed** and B8.2 is
+complete. B8.3–B8.8 remain unstarted.
+
+This is a demo boundary: no Worker secrets or `DATABASE_URL` were configured in
+B8.2, so data API calls such as `/api/films` return 500 and the SPA shows its
+Arabic error state. Local Node is still v24.19.0 below `cf`'s declared
+`^24.22.0`, but the CLI ran with an engine warning and both the dry run and
+deploy succeeded. No `npm audit fix` was applied to the 5 reported findings
+(4 moderate, 1 critical).
 
 ## Next action
 
-Provide Cloudflare authentication (`CLOUDFLARE_API_TOKEN` or a completed
-`cf auth login`) and a Node version satisfying `cf`'s engine requirement, then
-deploy the demo Worker, capture the G1 browser/logs evidence under
-`.booking-work/evidence/b8.2/` and only then mark B8.2 complete. Do not lower
-booking rules or password security to work around a platform limit.
+Begin **B8.3** from the approved D8 decision: add the isolated Neon
+`booking_system_test` connection as a Worker secret, then exercise the existing
+data path through the deployed Worker and pass gate **G2** — atomic multi-seat
+claims, no partial writes, the 15-minute cutoff, idempotent replay, payload
+conflict, cancellation race and fewer than 50 subrequests. Reuse
+`verify:booking-live`; keep Postgres authoritative and do not relax any booking
+rule.
+
+## 2026-12-02 public demo recovery
+
+The public catalogue returned HTTP 500 because the deployed Worker lacked database and application settings. Recovery used a new Neon demo database with synthetic data and a restricted Worker role. The existing test database continues to serve local verification. The live Arabic catalogue, seat selection, confirmation persistence, a conflict with zero partial writes, and staff sign-in and sign-out were exercised. Resend delivery needs sender and provider configuration. Full release gates remain open.
+
+Evidence and deployment records are under `.booking-work/evidence/demo-page-recovery/`. See the [recovery checkpoint](../.booking-work/handoffs/demo-page-recovery.md) for commands, browser observations and rollback boundaries.

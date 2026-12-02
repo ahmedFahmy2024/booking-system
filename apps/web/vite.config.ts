@@ -11,7 +11,7 @@ import { defineConfig } from 'vite'
 const apiTarget = process.env.E2E_API_TARGET ?? 'http://localhost:3000'
 
 // https://vite.dev/config/
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [
     tanstackRouter({
       target: 'react',
@@ -24,9 +24,8 @@ export default defineConfig({
     react(),
     tailwindcss(),
     devtools(),
-    // B8.2: runs the Worker in the Workers runtime locally and builds it
-    // alongside the client assets. Local Node development commands stay intact.
-    cloudflare({ viteEnvironment: { name: 'worker' } }),
+    // The Worker handles /api before Vite's proxy when this plugin is active.
+    mode !== 'node-api' && cloudflare({ viteEnvironment: { name: 'worker' } }),
   ],
   resolve: {
     alias: {
@@ -49,4 +48,4 @@ export default defineConfig({
       },
     },
   },
-})
+}))

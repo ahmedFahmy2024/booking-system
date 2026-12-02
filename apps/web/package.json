@@ -4,7 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
+    "dev": "vite --mode node-api",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "doctor": "react-doctor --yes --blocking none --no-telemetry --no-supply-chain",

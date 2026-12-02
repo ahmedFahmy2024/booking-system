@@ -60,6 +60,6 @@ export default {
   confirmUnitPrice: 'سعر المقعد',
   confirmTotal: 'المبلغ الإجمالي',
   venuePayment: 'ادفع المبلغ في المقر عند حضورك العرض.',
-  privateLinkEmailed: 'أرسلنا رابطًا خاصًا لإدارة حجزك إلى {{email}}.',
+  confirmationContact: 'البريد المسجّل للحجز هو {{email}}. احتفظ برقم الحجز إذا لم يصلك رابط إدارته.',
   confirmSelection: 'تأكيد الاختيار',
 } as const
