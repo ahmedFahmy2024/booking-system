@@ -18,6 +18,7 @@
     "auth:verify-flow": "tsx scripts/verify-auth-flow.ts",
     "verify:cinema-paths": "tsx --env-file=.env.test scripts/verify-cinema-paths.ts",
     "verify:booking-live": "tsx --env-file=.env.test scripts/verify-booking-live.ts",
+    "verify:booking-g2": "tsx --env-file=.env.test scripts/verify-booking-g2.ts",
     "verify:mail-live": "tsx --env-file=.env.test scripts/verify-mail-live.ts",
     "seed:booking-e2e": "tsx --env-file=.env.test scripts/seed-booking-e2e.ts",
     "mail:drain": "tsx scripts/drain-mail.ts",

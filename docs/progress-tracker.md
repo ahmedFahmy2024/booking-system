@@ -14,7 +14,7 @@ Status follows the [build plan](build-plan.md). Update this file when a slice is
 | B5 | Complete | B5.1 added the read-only guest booking-details page behind the private link and verified that a reference alone reveals no contact details. B5.2 added guest cancellation with an atomic seat release, the two-hour closing instant and an idempotent repeat. B5.3 added staff cancellation with a required reason, recorded actor, showtime-start cutoff and race-safe compare-and-swap. B5.4 added admin showtime cancellation in one transaction with preserved booking history, a booking trigger that arbitrates the confirmation race, and an idempotent repeat; B5.5's race verification was completed with it (guest notification delivery added in B7.2). |
 | B6 | Complete | B6.1 added staff-only paginated booking list, detail and occupancy reads with URL-owned filters and verified them through the browser and isolated database. B6.2 added independent attributed arrival/payment writes and the showtime-start no-show rule with a storage CAS. B6.3 added a durable staff activity log with actor/name, time and outcome for significant booking, showtime, delivery and staff-access changes, a staff-only read API and an Arabic RTL browser page. |
 | B7 | Complete | B7.1 added the durable encrypted mail queue, the explicit Resend adapter and Arabic confirmation/invitation/reset templates; B7.2 added per-guest showtime-cancellation notices with durable encrypted delivery outcomes; B7.3 added the staff delivery-status projection, resend of the same unexpired link with truthful audit outcomes, and a signature-verified `email.delivered` webhook that stamps `delivered_at` once. |
-| B8 | Research, decisions and first deployment complete | B8.0 (2026-12-01) researched the Cloudflare Free Tier and updated documentation only. B8.1 (2026-12-01) recorded maintainer approval of all five D8 decisions. B8.2 (2026-12-01) added the Worker entry and cf-only config, deployed the `*.workers.dev` demo and passed gate **G1** with durable browser/log evidence. Gates G2–G8 are unrun; B8.3–B8.8 remain unstarted. |
+| B8 | Research, decisions, first deployment and partial G2 verification | B8.0 (2026-12-01) researched the Cloudflare Free Tier and updated documentation only. B8.1 (2026-12-01) recorded maintainer approval of all five D8 decisions. B8.2 (2026-12-01) added the Worker entry and cf-only config, deployed the `*.workers.dev` demo and passed gate **G1** with durable browser/log evidence. B8.3 (2026-12-02) added a dedicated `g2` Worker mode, deployed `cinema-booking-g2` with the isolated `booking_system_test` secret, and passed all live booking invariants through the deployed Worker; the subrequest-count half of **G2** is still unmeasured. Gates G3–G8 are unrun. |
 
 ## Evidence
 
@@ -1133,15 +1133,56 @@ Arabic error state. Local Node is still v24.19.0 below `cf`'s declared
 deploy succeeded. No `npm audit fix` was applied to the 5 reported findings
 (4 moderate, 1 critical).
 
+## B8.3 — Worker data path through the isolated database (2026-12-02)
+
+Acceptance criteria were written to `.booking-work/handoffs/b8-3-g2-worker-data-path.md`
+before any edit. To avoid repointing the public demo away from its separate
+`booking_system_demo` database, `cloudflare.config.ts` now uses a function form:
+the default `production` mode still deploys `cinema-booking`, while `--mode g2`
+returns a complete config naming `cinema-booking-g2`. `cf deploy --mode g2`
+uploaded a trusted JSON secrets file with the pooled isolated `DATABASE_URL`,
+the existing Better Auth and guest-link secrets, the explicit g2 origin and
+`NODE_ENV=production`; the temporary file was removed after deploy. No Wrangler
+config, package or new dependency was added, and the public Worker was untouched.
+
+The additive `apps/api/scripts/verify-booking-g2.ts` seeds a fixed-ID published
+showtime fixture on the isolated unpooled connection, drives every write under
+test over HTTPS through the deployed g2 Worker at
+`https://cinema-booking-g2.ahmedmewans2030.workers.dev`, and removes its fixture
+in `finally`. It refuses any Worker origin that is not `https://*.workers.dev`
+and any database other than `booking_system_test`; no credential, recipient or
+raw body is printed.
+
+| ID | Starting state → action → expected result | Evidence |
+| --- | --- | --- |
+| AC1 | One Worker mode → add a separate `g2` mode → `cf deploy --dry-run --mode g2` builds 49 assets and validates, production config unchanged. | `.booking-work/evidence/b8.3/cf-deploy-g2-dry-run.log`. |
+| AC2 | No g2 Worker → deploy with isolated secrets → `/api/health` 200 and `/api/films` 200 from Hono and the isolated database; public demo secrets unchanged. | `.booking-work/evidence/b8.3/cf-deploy-g2.log`, `g2-live-rehearsal.log` (`healthStatus: 200`). |
+| AC3 | Published fixture → two concurrent confirmations for one seat, then a multi-seat request including that seat → `[201,409]`, detailed `seat_unavailable` with the still-available id, exactly one booking and one claim, one queued mail row. | `.booking-work/evidence/b8.3/g2-live-rehearsal.log` (`competingStatuses`, `multiSeatStatus`). |
+| AC4 | 14/16-minute fixtures, same-key replay, changed-payload reuse and admin cancellation race through the Worker → `[409,201]`, byte-identical replay with one booking/two claims/one mail row, `idempotency_key_conflict`, and zero active bookings after the race. | Same log (`cutoffStatuses`, `idempotency`, `priceConflictStatus`, `raceStatuses`, `cancellationRace`). |
+| AC5 | Workers Logs/traces enabled → query Observability for the confirmation window → subrequest count is **not yet measurable** with the installed `cf o11y telemetry` keys/values/query commands; no platform count is claimed. | Telemetry key/query attempts recorded in the handoff; this half of G2 stays open. |
+| AC6 | Complete change → both verify commands, `git diff --check`, risk review and durable evidence → gates re-run; no booking-rule or schema change. | `.booking-work/evidence/b8.3/{api-verify,web-verify,git-diff-check}.log`. |
+
+The production scrypt parameters, atomic `db.batch` writes, unique seat claim
+index, idempotency uniqueness, showtime-cancellation trigger and encrypted mail
+outbox are unchanged. No production Neon database, no public-demo resecret, no
+new migration and no browser check applies (no web source changed).
+
+**Residual:** Workers Observability exposes CPU/wall time, outcome and request
+fields but no subrequest-count field in the queried datasets, and the ad-hoc
+`cf o11y telemetry query` calls did not return a usable count. Gate G2 is
+therefore **partially passed**: all live booking invariants pass through a
+deployed Worker, but the fewer-than-50-subrequests assertion remains open and
+must be measured before B8.3 can be marked complete. The fixture is removed
+from the isolated database; the g2 Worker remains deployed as the verification
+origin.
+
 ## Next action
 
-Begin **B8.3** from the approved D8 decision: add the isolated Neon
-`booking_system_test` connection as a Worker secret, then exercise the existing
-data path through the deployed Worker and pass gate **G2** — atomic multi-seat
-claims, no partial writes, the 15-minute cutoff, idempotent replay, payload
-conflict, cancellation race and fewer than 50 subrequests. Reuse
-`verify:booking-live`; keep Postgres authoritative and do not relax any booking
-rule.
+Close the remaining G2 measurement, then begin **B8.4** from the approved D8
+decision: verify staff authentication on a deployed Free Worker and pass gates
+**G3** (native scrypt inside the 10 ms CPU budget; stop and escalate on failure)
+and **G4** (secure session cookies, role checks and revocation). Keep Postgres
+authoritative and do not relax any booking rule.
 
 ## 2026-12-02 public demo recovery
 
